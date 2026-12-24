@@ -1,1 +1,2 @@
 Bedienen werkt weer op airco's met de modulefirmware die Smart M-Air sinds november 2026 aanbiedt (010/142, 033/222, 054). Dit hebben we nog niet op echte airco's met die firmware getest: meld je resultaat op GitHub, met Diagnose delen.
+Een gewijzigde temperatuur gaat nu naar de airco waarvoor je tikte, ook als je meteen daarna een andere kiest.

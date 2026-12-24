@@ -22,9 +22,10 @@ We take Pull Requests!
 
 ## Reporting results from your unit
 
-Reports on hardware are valuable, especially for the HTTPS firmware branches
-(`WF-RAC-HTTPS`, `WCBN4612L`), which have not been tested on real units yet. Please include
-the firmware branch and the wireless and MCU versions from the `getAirconStat` reply.
+Reports on hardware are valuable, especially for the versions not tested on real units: the
+module firmware of November 2026 (010/142, 033/222, 054) and the `WCBN4612L` branch
+altogether (see [Supported firmware](README.md#supported-firmware)). Please include the
+firmware branch and the wireless and MCU versions from the `getAirconStat` reply.
 Remove your unit's `airconId` and MAC address if you prefer.
 
 ## Setting up your environment
