@@ -93,14 +93,14 @@ private class Fan(
 private val UP_DOWN = Fan(112f, 64f, 16f, 12f, 90f, 50f, listOf(6f, 24f, 42f, 60f), sideView = true)
 private val LEFT_RIGHT = Fan(120f, 60f, 60f, 10f, 54f, 46f, listOf(-66f, -33f, 0f, 33f, 66f), sideView = false)
 
-/** The colours of the card: the accent is the colour of the unit's mode. */
-private class FlowColors(val accent: Color, val soft: Color, val idle: Color, val muted: Color, val line: Color)
+/** The colours of the card: the accent is the colour of the unit's mode, [ink] its tone for text. */
+private class FlowColors(val accent: Color, val ink: Color, val soft: Color, val idle: Color, val muted: Color, val line: Color, val onAccent: Color)
 
 @Composable
 private fun flowColors(mode: Mode?): FlowColors {
     val c = LocalAirColors.current
-    val accent = c.of(mode)
-    return FlowColors(accent, accent.copy(alpha = 0.16f).compositeOver(c.card), c.muted.copy(alpha = 0.4f).compositeOver(c.card), c.muted, c.line)
+    val color = c.of(mode)
+    return FlowColors(color.fill, color.ink, c.soft(color), c.muted.copy(alpha = 0.4f).compositeOver(c.card), c.muted, c.line, c.onFill)
 }
 
 /**
@@ -209,7 +209,7 @@ private fun LabelledRow(title: String, value: String?, f: FlowColors, minor: Boo
         content = {
             Column {
                 Text(title, fontSize = 14.sp, fontWeight = if (minor) FontWeight.Normal else FontWeight.Medium, color = if (minor) f.muted else c.text)
-                if (value != null) Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = f.accent)
+                if (value != null) Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = f.ink)
                 if (caption != null) Text(caption, fontSize = 12.sp, color = f.muted)
             }
             Row(verticalAlignment = Alignment.CenterVertically) { control() }
@@ -241,14 +241,14 @@ private fun FlowPill(text: String, selected: Boolean, enabled: Boolean, f: FlowC
     val dim = if (enabled) 1f else 0.45f
     val bg = when {
         !selected -> Color.Transparent
-        filled -> f.accent
+        filled -> f.ink
         else -> f.soft
     }.let { it.copy(alpha = it.alpha * dim) }
     val ring = (if (selected) bg else f.line).let { it.copy(alpha = it.alpha * dim) }
     val fg = when {
         !selected -> f.muted
-        filled -> Color.White
-        else -> f.accent
+        filled -> f.onAccent
+        else -> f.ink
     }.copy(alpha = dim)
     Row(
         Modifier
@@ -292,7 +292,7 @@ private fun RoundToggle(icon: ImageVector, label: String, selected: Boolean, ena
                 drawCircle(ring.copy(alpha = ring.alpha * dim), radius = size.minDimension / 2 - 0.5.dp.toPx(), style = Stroke(1.dp.toPx()))
             },
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = (if (selected) f.accent else f.muted).copy(alpha = dim), modifier = Modifier.size(20.dp)) }
+        ) { Icon(icon, null, tint = (if (selected) f.ink else f.muted).copy(alpha = dim), modifier = Modifier.size(20.dp)) }
     }
 }
 

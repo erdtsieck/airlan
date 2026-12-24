@@ -212,7 +212,7 @@ internal fun Pill(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val color = (textColor ?: if (filled != null) Color.White else c.text).copy(alpha = if (enabled) 1f else 0.4f)
+        val color = (textColor ?: if (filled != null) c.onFill else c.text).copy(alpha = if (enabled) 1f else 0.4f)
         if (icon != null) {
             Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
@@ -243,7 +243,7 @@ internal fun RoundButton(
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        val tint = (if (filled != null && filled != c.line) Color.White else c.text).copy(alpha = if (enabled) 1f else 0.4f)
+        val tint = (if (filled != null && filled != c.line) c.onFill else c.text).copy(alpha = if (enabled) 1f else 0.4f)
         if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.45f))
         if (text != null) Text(text, color = tint, fontSize = 30.sp)
     }
@@ -324,12 +324,12 @@ fun UnitScreen(
     val single = state.units.size <= 1
     if (!single) UnitTiles(state, unit.stored.airconId, onSelect, onManage)
 
-    if (!state.onLocalNetwork) Card(accent = c.heat) { Hint(stringResource(R.string.home_network_only)) }
+    if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
     if (unit.needsPermission) NetworkPermissionCard(permission)
 
     if (unit.stored.name == null) {
         var name by remember(unit.stored.airconId) { mutableStateOf("") }
-        Card(accent = c.cool) {
+        Card(accent = c.cool.fill) {
             Heading(stringResource(R.string.name_this_unit))
             Hint(stringResource(R.string.name_hint))
             // The address and MAC tell new units apart, also from what other apps show.
@@ -355,7 +355,7 @@ fun UnitScreen(
         }
     }
 
-    val accent = if (s?.power == true) c.of(s.mode) else c.off
+    val color = if (s?.power == true) c.of(s.mode) else ModeColor(c.off)
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -401,7 +401,7 @@ fun UnitScreen(
                 { onPower(s?.power != true) },
                 52.dp,
                 enabled = !disabled,
-                filled = if (s?.power == true) accent else c.line,
+                filled = if (s?.power == true) color.fill else c.line,
             )
         }
 
@@ -419,11 +419,11 @@ fun UnitScreen(
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 RoundButton(null, stringResource(R.string.colder), { onNudge(-0.5) }, 56.dp, enabled = !disabled && (temp ?: 0.0) > TEMP_MIN, text = "−")
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (s == null) "–" else fmt(temp) + "°", fontSize = 52.sp, fontWeight = FontWeight.Light, color = accent, lineHeight = 56.sp)
+                    Text(if (s == null) "–" else fmt(temp) + "°", fontSize = 52.sp, fontWeight = FontWeight.Light, color = color.fill, lineHeight = 56.sp)
                     // Which mode the unit runs in, in its colour; "off" when it is off.
                     Text(
                         if (s?.power == true) modeName(s.mode).lowercase(LocalConfiguration.current.locales[0]) else stringResource(R.string.off),
-                        color = if (s?.power == true) accent else c.muted,
+                        color = if (s?.power == true) color.ink else c.muted,
                         fontSize = 13.sp,
                         fontWeight = if (s?.power == true) FontWeight.Medium else FontWeight.Normal,
                     )
@@ -581,7 +581,7 @@ internal fun ModeSelector(selectedMode: Mode?, on: Boolean, enabled: Boolean, on
     ) {
         for ((mode, icon) in MODES) {
             val selected = selectedMode == mode
-            val color = c.of(mode)
+            val color = c.of(mode).fill
             val shape = RoundedCornerShape(12.dp)
             val name = modeName(mode)
             Box(
@@ -596,7 +596,7 @@ internal fun ModeSelector(selectedMode: Mode?, on: Boolean, enabled: Boolean, on
                 contentAlignment = Alignment.Center,
             ) {
                 val tint = when {
-                    selected && on -> Color.White
+                    selected && on -> c.onFill
                     selected -> color
                     else -> c.muted
                 }
@@ -660,7 +660,7 @@ private fun UnitTile(state: UiState, u: UnitUi, selected: Boolean, modifier: Mod
     val c = LocalAirColors.current
     val s = u.state
     val on = s?.power == true
-    val color = if (on) c.of(s.mode) else c.off
+    val color = if (on) c.of(s.mode) else ModeColor(c.off)
     val unreachable = s == null && (u.error != null || u.needsPermission)
     val standing = when {
         on -> stringResource(R.string.tile_on, modeName(s.mode))
@@ -673,7 +673,7 @@ private fun UnitTile(state: UiState, u: UnitUi, selected: Boolean, modifier: Mod
         modifier
             .heightIn(min = TILE_HEIGHT)
             .clip(shape)
-            .background(if (selected) c.line.copy(alpha = 0.5f) else c.card)
+            .background(if (selected) c.selectedTile else c.card)
             .border(if (selected) 2.dp else 1.dp, if (selected) c.text else c.line, shape)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
@@ -691,13 +691,13 @@ private fun UnitTile(state: UiState, u: UnitUi, selected: Boolean, modifier: Mod
                     Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(if (s != null) color else Color.Transparent)
-                        .border(1.5.dp, if (unreachable) c.danger else if (s != null) color else c.off, CircleShape)
+                        .background(if (s != null) color.fill else Color.Transparent)
+                        .border(1.5.dp, if (unreachable) c.danger else if (s != null) color.fill else c.off, CircleShape)
                         .semantics { contentDescription = standing },
                 )
             }
             Spacer(Modifier.width(8.dp))
-            NameAndTemperature(name, nameStyle, temp, tempStyle, color, Modifier.weight(1f))
+            NameAndTemperature(name, nameStyle, temp, tempStyle, color.ink, Modifier.weight(1f))
         }
     }
 }
@@ -799,7 +799,7 @@ fun ManageScreen(
         if (state.units.isNotEmpty()) Pill(stringResource(R.string.done), onDone)
     }
 
-    if (!state.onLocalNetwork) Card(accent = c.heat) { Hint(stringResource(R.string.home_network_only)) }
+    if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
     // Without the local network permission there is nothing to search or add by address;
     // the units already known stay listed, and the demo unit works as ever.
     if (!state.networkAllowed) NetworkPermissionCard(permission)
@@ -945,12 +945,12 @@ class NetworkPermission(val denied: Boolean, val onAllow: () -> Unit, val onSett
 @Composable
 private fun NetworkPermissionCard(permission: NetworkPermission) {
     val c = LocalAirColors.current
-    Card(accent = c.cool) {
+    Card(accent = c.cool.fill) {
         Heading(stringResource(R.string.permission_title))
         Hint(stringResource(R.string.permission_text))
         if (permission.denied) Text(stringResource(R.string.permission_denied), color = c.danger, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(stringResource(R.string.permission_allow), permission.onAllow, filled = c.cool)
+            Pill(stringResource(R.string.permission_allow), permission.onAllow, filled = c.cool.ink)
             if (permission.denied) Pill(stringResource(R.string.permission_settings), permission.onSettings)
         }
     }

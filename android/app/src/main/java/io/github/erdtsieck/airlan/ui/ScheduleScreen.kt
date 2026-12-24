@@ -188,7 +188,7 @@ private fun WeekStrip(rules: List<ScheduleRule>, modifier: Modifier = Modifier) 
                         Box(
                             Modifier.offset(x = start).width(width).height(6.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(c.of(s.setting?.mode)),
+                                .background(c.of(s.setting?.mode).fill),
                         )
                     }
                 }
@@ -234,7 +234,7 @@ fun ScheduleScreen(
         }
     }
 
-    if (!state.onLocalNetwork) Card(accent = c.heat) { Hint(stringResource(R.string.home_network_only)) }
+    if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
 
     if (schedule.rules.isNotEmpty()) {
         Card {
@@ -352,7 +352,7 @@ private fun RuleRow(rule: ScheduleRule, onClick: () -> Unit, onEnable: (Boolean)
             )
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode) else c.off))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode).fill else c.off))
                     Spacer(Modifier.width(6.dp))
                     Text(what, fontSize = 14.sp, color = c.text)
                 }
@@ -470,7 +470,7 @@ private fun RuleSheet(
                             RoundButton(null, stringResource(R.string.colder), { setting = setting.copy(presetTemp = (setting.presetTemp - 0.5).coerceAtLeast(TEMP_MIN)) }, 48.dp, enabled = setting.presetTemp > TEMP_MIN, text = "−")
                             Text(
                                 String.format(locale(), "%.1f", setting.presetTemp) + "°",
-                                fontSize = 36.sp, fontWeight = FontWeight.Light, color = c.of(setting.mode),
+                                fontSize = 36.sp, fontWeight = FontWeight.Light, color = c.of(setting.mode).fill,
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                             RoundButton(null, stringResource(R.string.warmer), { setting = setting.copy(presetTemp = (setting.presetTemp + 0.5).coerceAtMost(TEMP_MAX)) }, 48.dp, enabled = setting.presetTemp < TEMP_MAX, text = "+")

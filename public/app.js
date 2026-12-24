@@ -48,7 +48,10 @@ const vaneLRLabel = label('vaneLR');
 const TIMER_MINUTES = [15, 30, 60, 120, 180, 240, 300, 360];
 // The operating modes in the order of the remote; each has a colour (--auto, --cool, ...).
 const MODES = ['auto', 'cool', 'heat', 'dry', 'fan'];
-const modeColor = (mode) => MODES.includes(mode) ? `var(--${mode})` : 'var(--text)';
+/** Sets --<name> to a mode's colour and --<name>-ink to its tone for small text. */
+const modeStyle = (name, mode) => MODES.includes(mode)
+  ? `--${name}: var(--${mode}); --${name}-ink: var(--${mode}-ink)`
+  : `--${name}: var(--text); --${name}-ink: var(--text)`;
 
 // The airflow drawings. Each vane position is a ray from a pivot; the rays' ends lie on an
 // ellipse, so the fan fits its box. A tap anywhere in the drawing picks the nearest ray.
@@ -260,7 +263,6 @@ function airflowCard(u, off) {
   const both = u.vaneLR !== null;
   const auto3d = both && u.vane === '3d';
   const dis = off ? 'disabled' : '';
-  const accent = modeColor(u.mode);
   const level = typeof u.fanSpeed === 'number' ? u.fanSpeed : 0;
   const bars = [1, 2, 3, 4].map((n) => `<button class="bar" data-fan="${n}" aria-label="${escape(fanLabel(n))}" aria-pressed="${u.fanSpeed === n}" ${dis}><span class="${n <= level ? 'lit' : ''}" style="height:${2 + 6 * n}px"></span></button>`).join('');
   const ud = typeof u.vane === 'number' ? u.vane - 1 : null;
@@ -281,7 +283,7 @@ function airflowCard(u, off) {
       </div>`;
   const spread = [6, 7].map((v) => `<button class="pill" data-vane-lr="${v}" aria-pressed="${lr === v}" ${dis}>${vaneLRLabel(v)}</button>`).join('');
   return `
-    <section class="card airflow" style="--flow: ${accent}">
+    <section class="card airflow" style="${modeStyle('flow', u.mode)}">
       <div class="af-head">
         <h2>${t('airflow')}</h2>
         ${both ? `<button class="chip3d" id="auto3d" aria-pressed="${auto3d}" ${dis}>${ICONS.cube}${t('auto3d')}</button>` : ''}
@@ -329,7 +331,7 @@ function tile(u) {
     : !u.power ? ['', t('tileOff')]
     : ['on', t('tileOn', { mode: t(u.mode) })];
   return `
-    <button role="tab" aria-selected="${u.airconId === selected}" data-id="${u.airconId}" style="--mode: ${modeColor(u.mode)}">
+    <button role="tab" aria-selected="${u.airconId === selected}" data-id="${u.airconId}" style="${modeStyle('mode', u.mode)}">
       <span class="tile-dot"><span class="dot ${dot}" role="img" aria-label="${escape(standing)}"></span></span>
       <span class="tile-body"><span class="tile-name">${escape(displayName(u))}</span>${
         u.online && u.power ? `<span class="tile-temp">${fmt(u.presetTemp)}°</span>` : ''}</span>
@@ -363,8 +365,6 @@ function render() {
   const u = unit();
   if (screen === 'manage' || !u) return renderManage();
 
-  const accent = u.power ? modeColor(u.mode) : 'var(--off)';
-  document.documentElement.style.setProperty('--accent', accent);
   const off = !u.online || busy;
   const temp = pendingTemps.get(u.airconId)?.temp ?? u.presetTemp;
   // Only temperatures the unit actually reported.
@@ -399,7 +399,7 @@ function render() {
     </section>`;
 
   $('view').innerHTML = naming + `
-    <section class="card">
+    <section class="card"${u.power ? ` style="${modeStyle('accent', u.mode)}"` : ''}>
       <div class="head">
         <div style="min-width:0">
           <div class="name"><span>${escape(displayName(u))}</span><button class="rename" id="rename" aria-label="${t('rename')}">${ICONS.edit}</button></div>
