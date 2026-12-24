@@ -173,12 +173,12 @@ private val COLUMN_MAX = 448.dp
 private val COLUMN_MIN = 280.dp
 
 /**
- * A screen: its content, which scrolls, and below it the [status] of the last action, which
+ * A screen: its content, which scrolls, and below it the status of the last action, which
  * does not. The content is told whether the window is wide enough for two columns (a tablet,
  * an unfolded phone, a phone on its side); see [Columns].
  */
 @Composable
-internal fun Page(status: Status?, onDismissStatus: () -> Unit, content: @Composable ColumnScope.(wide: Boolean) -> Unit) {
+internal fun Page(state: UiState, onDismissStatus: () -> Unit, content: @Composable ColumnScope.(wide: Boolean) -> Unit) {
     val c = LocalAirColors.current
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
         val columnMin = COLUMN_MIN * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -192,7 +192,7 @@ internal fun Page(status: Status?, onDismissStatus: () -> Unit, content: @Compos
                     .verticalScroll(rememberScrollState())
                     .padding(PAGE_PADDING),
             ) { content(wide) }
-            StatusBar(status, onDismissStatus, Modifier.widthIn(max = COLUMN_MAX + PAGE_PADDING * 2))
+            StatusBar(state, onDismissStatus, Modifier.widthIn(max = COLUMN_MAX + PAGE_PADDING * 2))
         }
     }
 }
@@ -294,9 +294,14 @@ internal fun RoundButton(
  * speak it when it appears or changes.
  */
 @Composable
-private fun StatusBar(status: Status?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+private fun StatusBar(state: UiState, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalAirColors.current
-    if (status == null) return
+    val status = state.status ?: return
+    val text = when {
+        status.plural -> pluralStringResource(status.text, status.arg ?: 0, status.arg ?: 0)
+        status.arg != null -> stringResource(status.text, status.arg)
+        else -> stringResource(status.text)
+    }
     val shape = RoundedCornerShape(16.dp)
     Row(
         modifier
@@ -310,11 +315,7 @@ private fun StatusBar(status: Status?, onDismiss: () -> Unit, modifier: Modifier
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            when {
-                status.plural -> pluralStringResource(status.text, status.arg ?: 0, status.arg ?: 0)
-                status.arg != null -> stringResource(status.text, status.arg)
-                else -> stringResource(status.text)
-            },
+            state.statusUnit?.let { displayName(state, it) + ": " + text } ?: text,
             color = if (status.isError) c.danger else c.text,
             fontSize = 14.sp,
             modifier = Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -379,7 +380,7 @@ fun UnitScreen(
     onSchedule: () -> Unit,
     onRename: (String, String) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) { wide ->
+) = Page(state, onDismissStatus) { wide ->
     val c = LocalAirColors.current
     val unit = state.selected ?: return@Page
     val s = unit.state
@@ -875,7 +876,7 @@ fun ManageScreen(
     onForget: (String) -> Unit,
     onShareDiagnostics: (String) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) { wide ->
+) = Page(state, onDismissStatus) { wide ->
     val c = LocalAirColors.current
     var renaming by remember { mutableStateOf<UnitUi?>(null) }
     var forgetting by remember { mutableStateOf<UnitUi?>(null) }

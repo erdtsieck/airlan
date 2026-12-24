@@ -110,9 +110,24 @@ const displayName = (u) => u.name ?? `${t('newUnit')} ${units.filter((x) => !x.n
 const errorText = (err) => (`error.${err?.code}` in messages ? t(`error.${err.code}`, { s: err.retryAfterS }) : err?.message ?? t('error.server'));
 const timerLabel = (min) => min < 60 ? t('minutesShort', { n: min }) : t('hoursShort', { n: min / 60 });
 
-/** Shows how the last action goes, until the next one or until it is dismissed; not while it is still `inProgress`. */
-function setStatus(text, { error = false, inProgress = false } = {}) {
-  $('statusText').textContent = text;
+let status = { text: '' };
+
+/**
+ * Shows how the last action goes, until the next one or until it is dismissed; not while it
+ * is still `inProgress`. `about` is the airconId of the unit it is about, if any.
+ */
+function setStatus(text, options = {}) {
+  status = { text, ...options };
+  renderStatus();
+}
+
+function renderStatus() {
+  const { text, error, inProgress, about } = status;
+  // Which unit, when the screen does not already show that one.
+  const other = text && (screen === 'manage' || about !== selected) && units.find((u) => u.airconId === about);
+  const line = other ? `${displayName(other)}: ${text}` : text;
+  // Only when it changed: a screen reader speaks it again otherwise.
+  if ($('statusText').textContent !== line) $('statusText').textContent = line;
   $('status').className = 'status' + (error ? ' error' : '') + (text ? '' : ' idle');
   $('statusClose').hidden = !text || inProgress;
 }
@@ -150,14 +165,15 @@ async function refresh() {
 
 async function change(body, label, u = unit()) {
   busy = true;
-  setStatus(label + '…', { inProgress: true });
+  const about = u.airconId;
+  setStatus(label + '…', { inProgress: true, about });
   try {
     const { warning, ...next } = await api('PATCH', `/api/units/${u.airconId}`, body);
     Object.assign(u, next);
     // E.g. the unit has no free account slot: the name is saved, but switching will fail.
-    setStatus(warning ? errorText(warning) : '', { error: !!warning });
+    setStatus(warning ? errorText(warning) : '', { error: !!warning, about });
   } catch (e) {
-    setStatus(errorText(e), { error: true });
+    setStatus(errorText(e), { error: true, about });
   } finally {
     busy = false;
     render();
@@ -173,7 +189,7 @@ async function timer(action, body) {
     Object.assign(u, next);
     render();
   } catch (e) {
-    setStatus(errorText(e), { error: true });
+    setStatus(errorText(e), { error: true, about: u.airconId });
   }
 }
 
@@ -369,6 +385,7 @@ function renderTiles() {
 
 function render() {
   renderTiles();
+  renderStatus();
 
   const u = unit();
   if (screen === 'manage' || !u) return renderManage();

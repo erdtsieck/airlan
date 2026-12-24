@@ -1,6 +1,7 @@
 package io.github.erdtsieck.airlan.ui
 
 import android.app.Application
+import io.github.erdtsieck.airlan.R
 import io.github.erdtsieck.airlan.data.Alarm
 import io.github.erdtsieck.airlan.data.Repository
 import io.github.erdtsieck.airlan.data.TimerScheduler
@@ -106,5 +107,14 @@ class MainViewModelTest {
 
         assertEquals(22.0, repo.state(LIVING).presetTemp, 0.0)
         assertNull(vm.state.value.pendingTemp)
+    }
+
+    @Test
+    fun `a status names its unit only where another one is shown`() = units { vm, _ ->
+        val shown = vm.state.value.copy(status = Status(R.string.error_unreachable, isError = true, airconId = LIVING))
+        assertNull(shown.statusUnit)
+        assertEquals("Living", shown.copy(selectedId = BEDROOM).statusUnit?.stored?.name)
+        assertEquals("Living", shown.copy(screen = Screen.MANAGE).statusUnit?.stored?.name)
+        assertNull("not about a unit", shown.copy(status = Status(R.string.searching)).statusUnit)
     }
 }

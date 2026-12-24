@@ -221,7 +221,7 @@ fun ScheduleScreen(
     onUnskip: () -> Unit,
     onPause: (LocalDate?) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) { wide ->
+) = Page(state, onDismissStatus) { wide ->
     BackHandler(onBack = onBack)
     val c = LocalAirColors.current
     val schedule = unit.stored.schedule

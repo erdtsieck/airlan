@@ -20,6 +20,7 @@ async function loadApp(t) {
   });
   const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id);
   const patches = [];
+  const refused = new Set();
   const units = [LIVING, BEDROOM].map((airconId) => ({
     airconId, name: airconId, host: 'x', online: true, power: true, mode: 'cool', presetTemp: 21, fanSpeed: 'auto', vane: 1, vaneLR: null, timers: {},
   }));
@@ -35,6 +36,7 @@ async function loadApp(t) {
       if (options.method === 'GET') return json(units);
       const id = path.split('/').pop();
       const body = JSON.parse(options.body);
+      if (refused.has(id)) return { ok: false, json: async () => ({ error: { code: 'unit_refused' } }) };
       patches.push([id, body.presetTemp]);
       return json(Object.assign(units.find((u) => u.airconId === id), body));
     },
@@ -51,6 +53,9 @@ async function loadApp(t) {
 
   return {
     patches,
+    refused,
+    status: () => byId('statusText').textContent,
+    dismiss: () => byId('statusClose').onclick(),
     async show(id) {
       byId('units').listeners.click({ target: { closest: () => ({ dataset: { id } }) } });
     },
@@ -93,4 +98,16 @@ test('back on a unit, further taps count on from what it was about to get', asyn
   await app.pass(700);
   assert.deepEqual(app.patches, [[LIVING, 22]]);
   assert.equal(app.shown(), '22.0°');
+});
+
+test('a failure says which unit it is about when another one is shown, until it is dismissed', async (t) => {
+  const app = await loadApp(t);
+  app.refused.add(LIVING);
+  app.warmer();
+  await app.pass(700);
+  assert.match(app.status(), /^The unit refused the command/);
+  app.show(BEDROOM);
+  assert.match(app.status(), new RegExp(`^${LIVING}: The unit refused the command`));
+  app.dismiss();
+  assert.equal(app.status(), '');
 });
