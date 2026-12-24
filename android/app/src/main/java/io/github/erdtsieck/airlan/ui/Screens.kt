@@ -63,7 +63,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -281,7 +283,7 @@ internal fun RoundButton(
     ) {
         val tint = (if (filled != null && filled != c.line) c.onFill else c.text).copy(alpha = if (enabled) 1f else 0.4f)
         if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.45f))
-        if (text != null) Text(text, color = tint, fontSize = 30.sp)
+        if (text != null) Text(text, color = tint, fontSize = 30.sp, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
@@ -351,7 +353,10 @@ internal fun Hint(text: String, modifier: Modifier = Modifier) = Text(text, colo
 
 @Composable
 internal fun Heading(text: String) =
-    Text(text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LocalAirColors.current.text, modifier = Modifier.padding(bottom = 8.dp))
+    Text(
+        text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LocalAirColors.current.text,
+        modifier = Modifier.padding(bottom = 8.dp).semantics { heading() },
+    )
 
 // ---------- unit screen ----------
 
@@ -489,10 +494,21 @@ fun UnitScreen(
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         RoundButton(null, stringResource(R.string.colder), { onNudge(-0.5) }, 56.dp, enabled = !disabled && (temp ?: 0.0) > TEMP_MIN, text = "−")
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (s == null) "–" else fmt(temp) + "°", fontSize = 52.sp, fontWeight = FontWeight.Light, color = color.fill, lineHeight = 56.sp)
+                            Text(
+                                if (s == null) "–" else fmt(temp) + "°",
+                                fontSize = 52.sp,
+                                fontWeight = FontWeight.Light,
+                                color = color.fill,
+                                lineHeight = 56.sp,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                             // Which mode the unit runs in, in its colour; "off" when it is off.
                             Text(
-                                if (s?.power == true) modeName(s.mode).lowercase(LocalConfiguration.current.locales[0]) else stringResource(R.string.off),
+                                when {
+                                    s == null -> "" // Not known, so not "off".
+                                    s.power -> modeName(s.mode).lowercase(LocalConfiguration.current.locales[0])
+                                    else -> stringResource(R.string.off)
+                                },
                                 color = if (s?.power == true) color.ink else c.muted,
                                 fontSize = 13.sp,
                                 fontWeight = if (s?.power == true) FontWeight.Medium else FontWeight.Normal,
@@ -869,7 +885,7 @@ fun ManageScreen(
     BackHandler(enabled = state.units.isNotEmpty(), onBack = onDone)
 
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.manage), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.manage), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f).semantics { heading() })
         if (state.units.isNotEmpty()) Pill(stringResource(R.string.done), onDone)
     }
 

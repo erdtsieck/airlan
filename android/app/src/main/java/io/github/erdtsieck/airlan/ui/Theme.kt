@@ -86,11 +86,18 @@ val LocalAirColors = staticCompositionLocalOf { Light }
 fun AirLanTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val c = if (dark) Dark else Light
-    val scheme = if (dark) {
+    // The Material controls (switches, dialogs, the time and date pickers) in the palette too:
+    // what is not set here is Material's own purple.
+    val scheme = (if (dark) {
         darkColorScheme(primary = c.cool.ink, onPrimary = c.onFill, background = c.bg, surface = c.card, onBackground = c.text, onSurface = c.text, error = c.danger)
     } else {
         lightColorScheme(primary = c.cool.ink, onPrimary = c.onFill, background = c.bg, surface = c.card, onBackground = c.text, onSurface = c.text, error = c.danger)
-    }
+    }).copy(
+        primaryContainer = c.soft(c.cool), onPrimaryContainer = c.cool.ink,
+        tertiaryContainer = c.soft(c.cool), onTertiaryContainer = c.cool.ink,
+        surfaceContainerHigh = c.card, surfaceContainerHighest = c.line, surfaceTint = c.card,
+        onSurfaceVariant = c.muted, outline = c.off, outlineVariant = c.line,
+    )
     androidx.compose.runtime.CompositionLocalProvider(LocalAirColors provides c) {
         MaterialTheme(colorScheme = scheme, content = content)
     }

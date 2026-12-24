@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -139,21 +140,24 @@ internal fun AirflowCard(
             }
         }
 
+        // For screen readers every control says what it is of: "Swing" alone is there twice.
         val level = s?.airFlow ?: -1
-        LabelledRow(stringResource(R.string.fan_speed), fans.getOrNull(level), f) {
-            FlowPill(fans[0], level == 0, enabled, f) { onFanSpeed(0) }
+        val fanSpeed = stringResource(R.string.fan_speed)
+        LabelledRow(fanSpeed, fans.getOrNull(level), f) {
+            FlowPill(fans[0], level == 0, enabled, f, description = "$fanSpeed: ${fans[0]}") { onFanSpeed(0) }
             Spacer(Modifier.width(4.dp))
-            Bars(level, fans, enabled, f, onFanSpeed)
+            Bars(level, fans.map { "$fanSpeed: $it" }, enabled, f, onFanSpeed)
         }
         HorizontalDivider(color = f.line)
 
         val ud = s?.windUD ?: -1
-        LabelledRow(stringResource(R.string.vane), if (auto3d) auto3dLabel else uds.getOrNull(ud), f) {
+        val vane = stringResource(R.string.vane)
+        LabelledRow(vane, if (auto3d) auto3dLabel else uds.getOrNull(ud), f) {
             RayFan(
                 UP_DOWN, lit = if (ud in 1..4 && !auto3d) listOf(ud - 1) else emptyList(), dot = if (auto3d) null else ud - 1,
-                faint = ud == 0 || auto3d, labels = uds.drop(1), selected = if (auto3d) -1 else ud - 1, enabled, f,
+                faint = ud == 0 || auto3d, labels = uds.drop(1).map { "$vane: $it" }, selected = if (auto3d) -1 else ud - 1, enabled, f,
             ) { onVane(it + 1) }
-            RoundToggle(AirIcons.swingUpDown, uds[0], ud == 0 && !auto3d, enabled, f) { onVane(0) }
+            RoundToggle(AirIcons.swingUpDown, "$vane: ${uds[0]}", ud == 0 && !auto3d, enabled, f) { onVane(0) }
         }
 
         if (aimsBothVanes) {
@@ -166,17 +170,19 @@ internal fun AirflowCard(
                 lr in 1..5 -> listOf(lr - 1)
                 else -> emptyList()
             }
-            LabelledRow(stringResource(R.string.vane_lr), if (auto3d) auto3dLabel else lrs.getOrNull(lr), f) {
+            val vaneLR = stringResource(R.string.vane_lr)
+            LabelledRow(vaneLR, if (auto3d) auto3dLabel else lrs.getOrNull(lr), f) {
                 RayFan(
                     LEFT_RIGHT, lit = lit, dot = if (lr in 1..5 && !auto3d) lr - 1 else null,
-                    faint = lr == 0 || auto3d, labels = lrs.slice(1..5), selected = if (auto3d) -1 else lr - 1, enabled, f,
+                    faint = lr == 0 || auto3d, labels = lrs.slice(1..5).map { "$vaneLR: $it" }, selected = if (auto3d) -1 else lr - 1, enabled, f,
                 ) { onVaneLR(it + 1) }
-                RoundToggle(AirIcons.swingLeftRight, lrs[0], lr == 0 && !auto3d, enabled, f) { onVaneLR(0) }
+                RoundToggle(AirIcons.swingLeftRight, "$vaneLR: ${lrs[0]}", lr == 0 && !auto3d, enabled, f) { onVaneLR(0) }
             }
             HorizontalDivider(color = f.line)
-            LabelledRow(stringResource(R.string.spread), null, f, minor = true) {
+            val spread = stringResource(R.string.spread)
+            LabelledRow(spread, null, f, minor = true) {
                 for (v in 6..7) {
-                    FlowPill(lrs[v], lr == v && !auto3d, enabled, f) { onVaneLR(v) }
+                    FlowPill(lrs[v], lr == v && !auto3d, enabled, f, description = "$spread: ${lrs[v]}") { onVaneLR(v) }
                     if (v == 6) Spacer(Modifier.width(8.dp))
                 }
             }
@@ -235,9 +241,18 @@ private fun LabelledRow(title: String, value: String?, f: FlowColors, minor: Boo
     }
 }
 
-/** A rounded pill; selected it takes the accent, softly or ([filled]) solid. */
+/** A rounded pill; selected it takes the accent, softly or ([filled]) solid. Screen readers get its [description]. */
 @Composable
-private fun FlowPill(text: String, selected: Boolean, enabled: Boolean, f: FlowColors, filled: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
+private fun FlowPill(
+    text: String,
+    selected: Boolean,
+    enabled: Boolean,
+    f: FlowColors,
+    filled: Boolean = false,
+    icon: ImageVector? = null,
+    description: String = text,
+    onClick: () -> Unit,
+) {
     val dim = if (enabled) 1f else 0.45f
     val bg = when {
         !selected -> Color.Transparent
@@ -261,7 +276,10 @@ private fun FlowPill(text: String, selected: Boolean, enabled: Boolean, f: FlowC
                 drawRoundRect(ring, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(size.height / 2 - w / 2), Stroke(w))
             }
             .clickable(enabled = enabled, role = Role.Button) { if (!selected || filled) onClick() }
-            .semantics { this.selected = selected }
+            .semantics {
+                contentDescription = description
+                this.selected = selected
+            }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -269,7 +287,7 @@ private fun FlowPill(text: String, selected: Boolean, enabled: Boolean, f: FlowC
             Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, softWrap = false)
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
@@ -298,7 +316,7 @@ private fun RoundToggle(icon: ImageVector, label: String, selected: Boolean, ena
 
 /** Four volume-style bars, quiet to high; tapping bar n selects step n, bars up to it light up. */
 @Composable
-private fun Bars(level: Int, labels: Array<String>, enabled: Boolean, f: FlowColors, onSelect: (Int) -> Unit) {
+private fun Bars(level: Int, labels: List<String>, enabled: Boolean, f: FlowColors, onSelect: (Int) -> Unit) {
     Row {
         for (n in 1..4) {
             Box(

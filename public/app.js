@@ -272,17 +272,17 @@ function airflowCard(u, off) {
   const auto3d = both && u.vane === '3d';
   const dis = off ? 'disabled' : '';
   const level = typeof u.fanSpeed === 'number' ? u.fanSpeed : 0;
-  const bars = [1, 2, 3, 4].map((n) => `<button class="bar" data-fan="${n}" aria-label="${escape(fanLabel(n))}" aria-pressed="${u.fanSpeed === n}" ${dis}><span class="${n <= level ? 'lit' : ''}" style="height:${2 + 6 * n}px"></span></button>`).join('');
+  const bars = [1, 2, 3, 4].map((n) => `<button class="bar" data-fan="${n}" aria-label="${escape(`${t('fanSpeed')}: ${fanLabel(n)}`)}" aria-pressed="${u.fanSpeed === n}" ${dis}><span class="${n <= level ? 'lit' : ''}" style="height:${2 + 6 * n}px"></span></button>`).join('');
   const ud = typeof u.vane === 'number' ? u.vane - 1 : null;
   const udSvg = fanSvg('fanUD', FAN_UD, {
     lit: ud === null ? [] : [ud], dot: ud, faint: u.vane === 'swing' || auto3d,
-    labels: [1, 2, 3, 4].map(vaneLabel), pressed: (i) => u.vane === i + 1, disabled: off,
+    labels: [1, 2, 3, 4].map((v) => `${t('vane')}: ${vaneLabel(v)}`), pressed: (i) => u.vane === i + 1, disabled: off,
   });
   const lr = u.vaneLR;
   const lrLit = lr === 6 ? [0, 4] : lr === 7 ? [1, 3] : typeof lr === 'number' ? [lr - 1] : [];
   const lrSvg = both ? fanSvg('fanLR', FAN_LR, {
     lit: lrLit, dot: typeof lr === 'number' && lr <= 5 ? lr - 1 : null, faint: lr === 'swing' || auto3d,
-    labels: [1, 2, 3, 4, 5].map(vaneLRLabel), pressed: (i) => lr === i + 1, disabled: off,
+    labels: [1, 2, 3, 4, 5].map((v) => `${t('vaneLR')}: ${vaneLRLabel(v)}`), pressed: (i) => lr === i + 1, disabled: off,
   }) : '';
   const row = (title, value, control, extra = '') => `
       <div class="af-row${extra}">
@@ -296,9 +296,9 @@ function airflowCard(u, off) {
         <h2>${t('airflow')}</h2>
         ${both ? `<button class="chip3d" id="auto3d" aria-pressed="${auto3d}" ${dis}>${ICONS.cube}${t('auto3d')}</button>` : ''}
       </div>
-      ${row(t('fanSpeed'), fanLabel(u.fanSpeed), `<button class="pill" data-fan="auto" aria-pressed="${u.fanSpeed === 'auto'}" ${dis}>${t('fan_auto')}</button><div class="bars" role="group" aria-label="${escape(t('fanSpeed'))}">${bars}</div>`)}
-      ${row(t('vane'), vaneLabel(u.vane), `${udSvg}<button class="round" data-vane="swing" aria-label="${escape(t('vane_swing'))}" aria-pressed="${u.vane === 'swing'}" ${dis}>${ICONS.swingUD}</button>`)}
-      ${both ? row(t('vaneLR'), vaneLRLabel(lr), `${lrSvg}<button class="round" data-vane-lr="swing" aria-label="${escape(t('vaneLR_swing'))}" aria-pressed="${lr === 'swing'}" ${dis}>${ICONS.swingLR}</button>`) : ''}
+      ${row(t('fanSpeed'), fanLabel(u.fanSpeed), `<button class="pill" data-fan="auto" aria-label="${escape(`${t('fanSpeed')}: ${t('fan_auto')}`)}" aria-pressed="${u.fanSpeed === 'auto'}" ${dis}>${t('fan_auto')}</button><div class="bars" role="group" aria-label="${escape(t('fanSpeed'))}">${bars}</div>`)}
+      ${row(t('vane'), vaneLabel(u.vane), `${udSvg}<button class="round" data-vane="swing" aria-label="${escape(`${t('vane')}: ${t('vane_swing')}`)}" aria-pressed="${u.vane === 'swing'}" ${dis}>${ICONS.swingUD}</button>`)}
+      ${both ? row(t('vaneLR'), vaneLRLabel(lr), `${lrSvg}<button class="round" data-vane-lr="swing" aria-label="${escape(`${t('vaneLR')}: ${t('vaneLR_swing')}`)}" aria-pressed="${lr === 'swing'}" ${dis}>${ICONS.swingLR}</button>`) : ''}
       ${both ? row(`<span class="minor">${t('spread')}</span>`, null, spread, ' minor-row') : ''}
     </section>`;
 }
@@ -420,7 +420,7 @@ function render() {
       ${u.mode === 'fan' ? `<p class="no-temp">${t('fanNoTemp')}</p>` : `
       <div class="temp">
         <button id="down" ${off || temp <= TEMP_MIN ? 'disabled' : ''} aria-label="${t('colder')}">−</button>
-        <div class="setpoint"><b>${u.online ? fmt(temp) + '°' : '–'}</b><small class="${u.power ? 'on' : ''}">${u.power ? t(u.mode).toLocaleLowerCase(locale) : t('off')}</small></div>
+        <div class="setpoint"><b>${u.online ? fmt(temp) + '°' : '–'}</b><small class="${u.power ? 'on' : ''}">${!u.online ? '' : u.power ? t(u.mode).toLocaleLowerCase(locale) : t('off')}</small></div>
         <button id="up" ${off || temp >= TEMP_MAX ? 'disabled' : ''} aria-label="${t('warmer')}">+</button>
       </div>`}
 

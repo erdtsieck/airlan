@@ -53,6 +53,8 @@ data class UnitUi(
         online -> R.string.online
         needsPermission -> R.string.needs_permission
         away -> R.string.not_on_network
+        // Not asked yet, or it has not answered yet: right after starting the app.
+        error == null -> R.string.connecting
         else -> R.string.unreachable
     }
 }

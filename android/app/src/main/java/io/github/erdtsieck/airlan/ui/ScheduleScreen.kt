@@ -51,10 +51,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -179,7 +181,7 @@ private fun WeekStrip(rules: List<ScheduleRule>, modifier: Modifier = Modifier) 
                     lineHeight = 10.sp,
                     fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
                     color = if (day == today) c.text else c.muted,
-                    modifier = Modifier.width(14.dp),
+                    modifier = Modifier.width(with(LocalDensity.current) { 14.sp.toDp() }),
                 )
                 BoxWithConstraints(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.line.copy(alpha = 0.6f))) {
                     for (s in stretches.filter { it.day == day }) {
@@ -230,7 +232,7 @@ fun ScheduleScreen(
         RoundButton(AirIcons.back, stringResource(R.string.back), onBack, 44.dp, enabled = true)
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(stringResource(R.string.schedule), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Text(stringResource(R.string.schedule), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.semantics { heading() })
             Hint(displayNameOf(state, unit))
         }
     }
@@ -364,16 +366,20 @@ private fun RuleRow(rule: ScheduleRule, onClick: () -> Unit, onEnable: (Boolean)
                 maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 84.dp).padding(end = 12.dp),
             )
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode).fill else c.off))
+                Row {
+                    // As tall as the first line, so the dot stays beside it when the text wraps.
+                    Box(Modifier.height(with(LocalDensity.current) { 20.sp.toDp() }), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode).fill else c.off))
+                    }
                     Spacer(Modifier.width(6.dp))
-                    Text(what, fontSize = 14.sp, color = c.text)
+                    Text(what, fontSize = 14.sp, lineHeight = 20.sp, color = c.text)
                 }
                 val days = daysText(rule.days)
                 Hint(if (rule.enabled) days else stringResource(R.string.rule_disabled, days))
             }
         }
-        val label = stringResource(R.string.rule_active)
+        // With its time: every rule has such a switch.
+        val label = timeOfDay(rule.minuteOfDay) + ", " + stringResource(R.string.rule_active)
         Switch(
             checked = rule.enabled,
             onCheckedChange = onEnable,
