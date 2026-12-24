@@ -32,7 +32,9 @@
     font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   body { padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
   main { max-width: 440px; margin: 0 auto; }
-  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; position: relative; }
+  /* Every button takes taps in at least 48 by 48 px, also when it is drawn smaller. */
+  button::after { content: ""; position: absolute; inset: min(0px, (100% - 48px) / 2); }
   button:disabled { opacity: .4; cursor: default; }
 
   /* Every unit at a glance: compact tiles, a dot for how each stands, the gear closing the grid. */
@@ -107,6 +109,8 @@
   /* Volume-style bars; each sits at the bottom of a button big enough to hit. */
   .bars { display: flex; }
   .bar { width: 30px; height: 48px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px; }
+  /* Side by side without a gap: as wide as they are. */
+  .bar::after { inset-inline: 0; }
   .bar span { width: 18px; border-radius: 5px; background: var(--idle); }
   .bar span.lit { background: var(--flow); }
   .fan { cursor: pointer; overflow: visible; touch-action: manipulation; }
@@ -154,7 +158,7 @@
   .row .info { flex: 1 1 10em; min-width: 0; }
   .row .info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .info small { color: var(--muted); display: block; }
-  .row .move { display: flex; gap: 4px; }
+  .row .move { display: flex; gap: 8px; }
   .round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; }
   .round svg { width: 20px; height: 20px; }
   .ident { margin: 8px 0 0; font-size: 14px; }

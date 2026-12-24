@@ -556,7 +556,7 @@ private fun DayPicker(days: Set<DayOfWeek>, onChange: (Set<DayOfWeek>) -> Unit) 
 private fun Choice(title: String, subtitle: String?, selected: Boolean, onSelect: () -> Unit) {
     val c = LocalAirColors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect),
+        Modifier.fillMaxWidth().heightIn(min = TOUCH).selectable(selected, role = Role.RadioButton, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

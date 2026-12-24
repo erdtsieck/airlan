@@ -102,6 +102,12 @@ import kotlinx.coroutines.delay
 private val TIMER_MINUTES = listOf(30, 60, 120, 240)
 
 private val GAP = 8.dp
+
+/**
+ * The least width and height to tap. Compose extends anything smaller to it by itself, as far
+ * as its neighbours leave room: controls drawn smaller are spaced so that they do.
+ */
+internal val TOUCH = 48.dp
 private val CHIP_PADDING = 8.dp
 
 /**
@@ -270,7 +276,7 @@ private fun StatusLine(status: Status?) {
 
 /** Marks a simulated unit next to its name, so it is never mistaken for a real one. */
 @Composable
-private fun DemoBadge() {
+private fun DemoBadge(modifier: Modifier = Modifier) {
     val c = LocalAirColors.current
     Text(
         stringResource(R.string.demo_badge),
@@ -278,7 +284,7 @@ private fun DemoBadge() {
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
-        modifier = Modifier
+        modifier = modifier
             .border(1.dp, c.line, RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
@@ -364,18 +370,20 @@ fun UnitScreen(
                     // the pencil) moves to the next line instead of squeezing the name to "W…".
                     FlowRow(
                         Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(displayName(state, unit), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (unit.stored.demo) DemoBadge()
-                            Icon(
-                                AirIcons.edit,
-                                stringResource(R.string.rename),
-                                tint = c.muted,
-                                modifier = Modifier.padding(start = if (unit.stored.demo) 4.dp else 0.dp).size(28.dp).clip(CircleShape).clickable { renaming = true }.padding(6.dp),
-                            )
+                            if (unit.stored.demo) DemoBadge(Modifier.padding(start = 8.dp))
+                            // Drawn small, but wide enough to hit: nothing else to tap comes within [TOUCH] of its middle.
+                            Box(Modifier.width(TOUCH), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    AirIcons.edit,
+                                    stringResource(R.string.rename),
+                                    tint = c.muted,
+                                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { renaming = true }.padding(6.dp),
+                                )
+                            }
                         }
                     }
                     if (single) {
@@ -773,6 +781,8 @@ private object NameAndTemperaturePolicy : MeasurePolicy {
 
 // ---------- manage screen ----------
 
+private val ARROW = 40.dp
+
 @Composable
 fun ManageScreen(
     state: UiState,
@@ -821,9 +831,9 @@ fun ManageScreen(
                     }
                     // The tiles on the unit screen follow this order.
                     if (state.units.size > 1) {
-                        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            RoundButton(AirIcons.up, stringResource(R.string.move_up, name), { onMove(u.stored.airconId, -1) }, 40.dp, enabled = i > 0)
-                            RoundButton(AirIcons.down, stringResource(R.string.move_down, name), { onMove(u.stored.airconId, 1) }, 40.dp, enabled = i < state.units.lastIndex)
+                        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(TOUCH - ARROW)) {
+                            RoundButton(AirIcons.up, stringResource(R.string.move_up, name), { onMove(u.stored.airconId, -1) }, ARROW, enabled = i > 0)
+                            RoundButton(AirIcons.down, stringResource(R.string.move_down, name), { onMove(u.stored.airconId, 1) }, ARROW, enabled = i < state.units.lastIndex)
                         }
                     }
                 }
