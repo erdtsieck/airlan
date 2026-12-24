@@ -10,6 +10,7 @@
     <string name="climate_indoor">Binnen %1$s°</string>
     <string name="fault">storing %1$s</string>
     <string name="unreachable">Niet bereikbaar</string>
+    <string name="connecting">Verbinden…</string>
     <string name="needs_permission">Toestemming nodig</string>
     <string name="off">uit</string>
     <string name="tile_off">Uit</string>
@@ -168,4 +169,5 @@
     <string name="schedule_phone_hint">Je telefoon schakelt de airco, dus hij moet dan thuis op wifi zijn. Lukt het niet, dan probeert hij het opnieuw tot de volgende regel.</string>
     <string name="schedule_failed_text">Het schema kon hem niet bereiken, terwijl je telefoon wel op zijn netwerk was. De volgende schakeling staat gewoon gepland.</string>
     <string name="back">Terug</string>
+    <string name="dismiss">Melding sluiten</string>
 </resources>

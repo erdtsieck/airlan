@@ -51,10 +51,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -179,7 +181,7 @@ private fun WeekStrip(rules: List<ScheduleRule>, modifier: Modifier = Modifier) 
                     lineHeight = 10.sp,
                     fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
                     color = if (day == today) c.text else c.muted,
-                    modifier = Modifier.width(14.dp),
+                    modifier = Modifier.width(with(LocalDensity.current) { 14.sp.toDp() }),
                 )
                 BoxWithConstraints(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.line.copy(alpha = 0.6f))) {
                     for (s in stretches.filter { it.day == day }) {
@@ -188,7 +190,7 @@ private fun WeekStrip(rules: List<ScheduleRule>, modifier: Modifier = Modifier) 
                         Box(
                             Modifier.offset(x = start).width(width).height(6.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(c.of(s.setting?.mode)),
+                                .background(c.of(s.setting?.mode).fill),
                         )
                     }
                 }
@@ -218,7 +220,8 @@ fun ScheduleScreen(
     onSkip: () -> Unit,
     onUnskip: () -> Unit,
     onPause: (LocalDate?) -> Unit,
-) = Page {
+    onDismissStatus: () -> Unit,
+) = Page(state, onDismissStatus) { wide ->
     BackHandler(onBack = onBack)
     val c = LocalAirColors.current
     val schedule = unit.stored.schedule
@@ -229,67 +232,79 @@ fun ScheduleScreen(
         RoundButton(AirIcons.back, stringResource(R.string.back), onBack, 44.dp, enabled = true)
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(stringResource(R.string.schedule), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Text(stringResource(R.string.schedule), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.semantics { heading() })
             Hint(displayNameOf(state, unit))
         }
     }
 
-    if (!state.onLocalNetwork) Card(accent = c.heat) { Hint(stringResource(R.string.home_network_only)) }
+    if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
 
-    if (schedule.rules.isNotEmpty()) {
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(nextText(schedule), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = c.text, modifier = Modifier.weight(1f))
-                if (schedule.run != null) {
-                    Spacer(Modifier.width(12.dp))
-                    Pill(stringResource(R.string.skip), onSkip)
-                }
-            }
-            schedule.skipAt?.let { skipped ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Hint(stringResource(R.string.skipped, clockTime(skipped)), Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    Pill(stringResource(R.string.unskip), onUnskip)
-                }
-            }
-            LastOutcome(schedule)
-            WeekStrip(schedule.rules, Modifier.padding(top = 14.dp))
-        }
-
-        Card {
-            schedule.rules.forEachIndexed { i, rule ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-                RuleRow(rule, onClick = { editing = rule }, onEnable = { onEnable(rule.id, it) })
-            }
-        }
+    val addRule = @Composable {
+        Pill(
+            stringResource(R.string.add_rule),
+            { editing = ScheduleRule(newRuleId(), TimerAction.ON, 7 * 60, WEEKDAYS) },
+            Modifier.padding(bottom = 10.dp).fillMaxWidth(),
+            filled = c.text,
+            textColor = c.bg,
+            icon = AirIcons.plus,
+        )
     }
 
-    Pill(
-        stringResource(R.string.add_rule),
-        { editing = ScheduleRule(newRuleId(), TimerAction.ON, 7 * 60, WEEKDAYS) },
-        Modifier.fillMaxWidth(),
-        filled = c.text,
-        textColor = c.bg,
-        icon = AirIcons.plus,
+    Columns(
+        wide,
+        first = {
+            if (schedule.rules.isEmpty()) {
+                addRule()
+            } else {
+                Card {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(nextText(schedule), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = c.text, modifier = Modifier.weight(1f))
+                        if (schedule.run != null) {
+                            Spacer(Modifier.width(12.dp))
+                            Pill(stringResource(R.string.skip), onSkip)
+                        }
+                    }
+                    schedule.skipAt?.let { skipped ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            Hint(stringResource(R.string.skipped, clockTime(skipped)), Modifier.weight(1f))
+                            Spacer(Modifier.width(12.dp))
+                            Pill(stringResource(R.string.unskip), onUnskip)
+                        }
+                    }
+                    LastOutcome(schedule)
+                    WeekStrip(schedule.rules, Modifier.padding(top = 14.dp))
+                }
+            }
+        },
+        then = {
+            if (schedule.rules.isNotEmpty()) {
+                Card {
+                    schedule.rules.forEachIndexed { i, rule ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                        RuleRow(rule, onClick = { editing = rule }, onEnable = { onEnable(rule.id, it) })
+                    }
+                }
+                addRule()
+            }
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val paused = schedule.pausedUntil
+                    Column(Modifier.weight(1f)) {
+                        if (paused != null) {
+                            Text(stringResource(R.string.paused_until, dateText(paused)), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = c.text)
+                        } else {
+                            Heading(stringResource(R.string.pause_title))
+                            Hint(stringResource(R.string.pause_hint))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    if (paused != null) Pill(stringResource(R.string.resume), { onPause(null) }) else Pill(stringResource(R.string.pause), { pausing = true })
+                }
+            }
+
+            Hint(stringResource(R.string.schedule_phone_hint), Modifier.padding(horizontal = 4.dp))
+        },
     )
-
-    Card(Modifier.padding(top = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val paused = schedule.pausedUntil
-            Column(Modifier.weight(1f)) {
-                if (paused != null) {
-                    Text(stringResource(R.string.paused_until, dateText(paused)), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = c.text)
-                } else {
-                    Heading(stringResource(R.string.pause_title))
-                    Hint(stringResource(R.string.pause_hint))
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            if (paused != null) Pill(stringResource(R.string.resume), { onPause(null) }) else Pill(stringResource(R.string.pause), { pausing = true })
-        }
-    }
-
-    Hint(stringResource(R.string.schedule_phone_hint), Modifier.padding(horizontal = 4.dp))
 
     editing?.let { rule ->
         RuleSheet(
@@ -351,16 +366,20 @@ private fun RuleRow(rule: ScheduleRule, onClick: () -> Unit, onEnable: (Boolean)
                 maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 84.dp).padding(end = 12.dp),
             )
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode) else c.off))
+                Row {
+                    // As tall as the first line, so the dot stays beside it when the text wraps.
+                    Box(Modifier.height(with(LocalDensity.current) { 20.sp.toDp() }), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) c.of(rule.setting?.mode).fill else c.off))
+                    }
                     Spacer(Modifier.width(6.dp))
-                    Text(what, fontSize = 14.sp, color = c.text)
+                    Text(what, fontSize = 14.sp, lineHeight = 20.sp, color = c.text)
                 }
                 val days = daysText(rule.days)
                 Hint(if (rule.enabled) days else stringResource(R.string.rule_disabled, days))
             }
         }
-        val label = stringResource(R.string.rule_active)
+        // With its time: every rule has such a switch.
+        val label = timeOfDay(rule.minuteOfDay) + ", " + stringResource(R.string.rule_active)
         Switch(
             checked = rule.enabled,
             onCheckedChange = onEnable,
@@ -470,7 +489,7 @@ private fun RuleSheet(
                             RoundButton(null, stringResource(R.string.colder), { setting = setting.copy(presetTemp = (setting.presetTemp - 0.5).coerceAtLeast(TEMP_MIN)) }, 48.dp, enabled = setting.presetTemp > TEMP_MIN, text = "−")
                             Text(
                                 String.format(locale(), "%.1f", setting.presetTemp) + "°",
-                                fontSize = 36.sp, fontWeight = FontWeight.Light, color = c.of(setting.mode),
+                                fontSize = 36.sp, fontWeight = FontWeight.Light, color = c.of(setting.mode).fill,
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                             RoundButton(null, stringResource(R.string.warmer), { setting = setting.copy(presetTemp = (setting.presetTemp + 0.5).coerceAtMost(TEMP_MAX)) }, 48.dp, enabled = setting.presetTemp < TEMP_MAX, text = "+")
@@ -556,7 +575,7 @@ private fun DayPicker(days: Set<DayOfWeek>, onChange: (Set<DayOfWeek>) -> Unit) 
 private fun Choice(title: String, subtitle: String?, selected: Boolean, onSelect: () -> Unit) {
     val c = LocalAirColors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect),
+        Modifier.fillMaxWidth().heightIn(min = TOUCH).selectable(selected, role = Role.RadioButton, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

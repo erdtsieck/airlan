@@ -13,14 +13,18 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
 <style>
+  /* The app's palette (see Theme.kt; its ThemeTest checks the contrast, and that the two agree). Each
+     mode has its colour, for shapes and very large text, and an ink of the same hue for small text. */
   :root {
-    --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e3e5ea;
-    --cool: #1d7fe0; --heat: #e8641b; --auto: #16a34a; --dry: #0d9488; --fan: #7c3aed; --off: #9aa1ad; --danger: #c62828;
-    --accent: var(--off);
+    --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #69707e; --line: #e3e5ea; --off: #848b97; --danger: #c62828; --on-fill: #ffffff;
+    --cool: #1d7fe0; --heat: #e8641b; --auto: #16a34a; --dry: #0d9488; --fan: #7c3aed;
+    --cool-ink: #026cc7; --heat-ink: #b84900; --auto-ink: #017e35; --dry-ink: #017a70; --fan-ink: #7c3aed;
+    --accent: var(--off); --accent-ink: var(--muted);
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f1115; --card: #191c22; --text: #eef0f3; --muted: #9098a5; --line: #2a2e36;
-            --cool: #4ea3ff; --heat: #ff8a3d; --auto: #4ade80; --dry: #2dd4bf; --fan: #a78bfa; --off: #5d6470; --danger: #ff6b6b; }
+    :root { --bg: #0f1115; --card: #191c22; --text: #eef0f3; --muted: #9098a5; --line: #2a2e36; --off: #686f7c; --danger: #ff6b6b; --on-fill: #0f1115;
+            --cool: #4ea3ff; --heat: #ff8a3d; --auto: #4ade80; --dry: #2dd4bf; --fan: #a78bfa;
+            --cool-ink: var(--cool); --heat-ink: var(--heat); --auto-ink: var(--auto); --dry-ink: var(--dry); --fan-ink: var(--fan); }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
@@ -28,7 +32,9 @@
     font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   body { padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
   main { max-width: 440px; margin: 0 auto; }
-  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; position: relative; }
+  /* Every button takes taps in at least 48 by 48 px, also when it is drawn smaller. */
+  button::after { content: ""; position: absolute; inset: min(0px, (100% - 48px) / 2); }
   button:disabled { opacity: .4; cursor: default; }
 
   /* Every unit at a glance: compact tiles, a dot for how each stands, the gear closing the grid. */
@@ -44,7 +50,7 @@
   .tile-body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; line-height: 20px; }
   .tile-name { flex: 1 0 auto; max-width: 100%; font-weight: 550; font-size: 15px; }
   .tile-temp { margin-left: auto; font-size: 14px; font-weight: 550; white-space: nowrap; }
-  .tile-temp { color: var(--mode); }
+  .tile-temp { color: var(--mode-ink); }
   .tile-dot .dot { width: 10px; height: 10px; box-sizing: border-box; }
   .dot.on { background: var(--mode); }
   .dot.unreachable { background: none; border: 1.5px solid var(--danger); }
@@ -59,8 +65,8 @@
   .climate { color: var(--muted); font-size: 14px; margin-top: 2px; }
 
   .power { width: 52px; height: 52px; border-radius: 50%; flex: 0 0 auto; display: grid; place-items: center;
-    background: var(--line); color: var(--muted); transition: background .2s, color .2s; }
-  .power.on { background: var(--accent); color: #fff; }
+    background: var(--line); color: var(--text); transition: background .2s, color .2s; }
+  .power.on { background: var(--accent); color: var(--on-fill); }
   .power svg { width: 26px; height: 26px; }
 
   .temp { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 0; }
@@ -69,7 +75,7 @@
   .setpoint { text-align: center; font-variant-numeric: tabular-nums; }
   .setpoint b { font-size: 54px; line-height: 60px; font-weight: 300; letter-spacing: -2px; color: var(--accent); transition: color .2s; }
   .setpoint small { display: block; color: var(--muted); font-size: 13px; }
-  .setpoint small.on { color: var(--accent); font-weight: 550; }
+  .setpoint small.on { color: var(--accent-ink); font-weight: 550; }
   .no-temp { text-align: center; color: var(--muted); font-size: 14px; margin: 18px 0 6px; }
 
   /* The five modes as one segmented row of icons; the current one filled in its colour (outlined while off). */
@@ -77,11 +83,11 @@
   .modes button { flex: 1 1 0; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); }
   .modes button svg { width: 22px; height: 22px; }
   .modes button[aria-checked="true"] { background: var(--card); color: var(--mode); box-shadow: inset 0 0 0 1.5px var(--mode); }
-  .modes.on button[aria-checked="true"] { background: var(--mode); color: #fff; box-shadow: none; }
+  .modes.on button[aria-checked="true"] { background: var(--mode); color: var(--on-fill); box-shadow: none; }
 
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
-  /* Airflow: --flow is the colour of the unit's mode (cooling or heating). */
-  .airflow { padding-bottom: 6px; --flow-soft: color-mix(in srgb, var(--flow) 16%, var(--card)); --idle: color-mix(in srgb, var(--muted) 40%, var(--card)); }
+  /* Airflow: --flow is the colour of the unit's mode, --flow-ink its tone for text. */
+  .airflow { padding-bottom: 6px; --flow-soft: color-mix(in srgb, var(--flow) 12%, var(--card)); --idle: color-mix(in srgb, var(--muted) 40%, var(--card)); }
   .af-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
   .af-head h2 { margin: 0; }
   .af-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-height: 60px; border-top: 1px solid var(--line); padding: 6px 0; }
@@ -90,19 +96,21 @@
   .af-label { display: flex; flex-direction: column; gap: 2px; }
   .af-label b { font-size: 14px; font-weight: 500; }
   .af-label .minor { color: var(--muted); font-weight: 400; }
-  .af-label .val { font-size: 13px; font-weight: 600; color: var(--flow); }
+  .af-label .val { font-size: 13px; font-weight: 600; color: var(--flow-ink); }
   .af-ctl { display: flex; align-items: center; gap: 8px; margin-left: auto; }
   .airflow .pill, .chip3d { min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-  .airflow .pill[aria-pressed="true"] { background: var(--flow-soft); border-color: transparent; color: var(--flow); }
+  .airflow .pill[aria-pressed="true"] { background: var(--flow-soft); border-color: transparent; color: var(--flow-ink); }
   .chip3d { display: inline-flex; align-items: center; gap: 6px; padding-left: 9px; }
   .chip3d svg { width: 18px; height: 18px; }
-  .chip3d[aria-pressed="true"] { background: var(--flow); border-color: var(--flow); color: #fff; }
+  .chip3d[aria-pressed="true"] { background: var(--flow-ink); border-color: var(--flow-ink); color: var(--on-fill); }
   .airflow .round { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
-  .airflow .round[aria-pressed="true"] { background: var(--flow-soft); border-color: transparent; color: var(--flow); }
+  .airflow .round[aria-pressed="true"] { background: var(--flow-soft); border-color: transparent; color: var(--flow-ink); }
   .airflow .round svg { width: 20px; height: 20px; }
   /* Volume-style bars; each sits at the bottom of a button big enough to hit. */
   .bars { display: flex; }
   .bar { width: 30px; height: 48px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px; }
+  /* Side by side without a gap: as wide as they are. */
+  .bar::after { inset-inline: 0; }
   .bar span { width: 18px; border-radius: 5px; background: var(--idle); }
   .bar span.lit { background: var(--flow); }
   .fan { cursor: pointer; overflow: visible; touch-action: manipulation; }
@@ -129,8 +137,16 @@
   .cancel { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); }
   .hint { color: var(--muted); font-size: 14px; margin: 0; }
 
-  .status { min-height: 20px; text-align: center; font-size: 14px; color: var(--muted); }
-  .status.error, .hint.error { color: var(--danger); }
+  /* How the last action goes. It keeps to the bottom of the window, so it is seen wherever the page is scrolled to. */
+  .status { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; align-items: center; min-height: 48px; padding-left: 18px;
+    font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .status p { flex: 1; margin: 0; padding: 12px 0; }
+  .status button { width: 48px; height: 48px; display: grid; place-items: center; color: var(--muted); }
+  .status svg { width: 20px; height: 20px; }
+  /* Nothing to say: invisible, but still there for screen readers to notice what comes. */
+  .status.idle { opacity: 0; pointer-events: none; }
+  .status.error { border-color: var(--danger); }
+  .status.error p, .hint.error, .climate.error { color: var(--danger); }
   .hint.error { margin-bottom: 10px; }
   .gear { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: var(--card);
     display: grid; place-items: center; color: var(--muted); }
@@ -150,7 +166,7 @@
   .row .info { flex: 1 1 10em; min-width: 0; }
   .row .info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .info small { color: var(--muted); display: block; }
-  .row .move { display: flex; gap: 4px; }
+  .row .move { display: flex; gap: 8px; }
   .round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; }
   .round svg { width: 20px; height: 20px; }
   .ident { margin: 8px 0 0; font-size: 14px; }
@@ -164,7 +180,7 @@
 <main>
   <nav class="units" role="tablist" id="units" hidden></nav>
   <div id="view"></div>
-  <p class="status" id="status" role="status"></p>
+  <div class="status idle" id="status"><p id="statusText" role="status"></p><button id="statusClose" hidden></button></div>
 </main>
 
 <script type="module" src="app.js"></script>

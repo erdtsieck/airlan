@@ -31,6 +31,7 @@ const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6l6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6-6"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   edit: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
   swingUD: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>',
@@ -48,7 +49,10 @@ const vaneLRLabel = label('vaneLR');
 const TIMER_MINUTES = [15, 30, 60, 120, 180, 240, 300, 360];
 // The operating modes in the order of the remote; each has a colour (--auto, --cool, ...).
 const MODES = ['auto', 'cool', 'heat', 'dry', 'fan'];
-const modeColor = (mode) => MODES.includes(mode) ? `var(--${mode})` : 'var(--text)';
+/** Sets --<name> to a mode's colour and --<name>-ink to its tone for small text. */
+const modeStyle = (name, mode) => MODES.includes(mode)
+  ? `--${name}: var(--${mode}); --${name}-ink: var(--${mode}-ink)`
+  : `--${name}: var(--text); --${name}-ink: var(--text)`;
 
 // The airflow drawings. Each vane position is a ray from a pivot; the rays' ends lie on an
 // ellipse, so the fan fits its box. A tap anywhere in the drawing picks the nearest ray.
@@ -106,9 +110,26 @@ const displayName = (u) => u.name ?? `${t('newUnit')} ${units.filter((x) => !x.n
 const errorText = (err) => (`error.${err?.code}` in messages ? t(`error.${err.code}`, { s: err.retryAfterS }) : err?.message ?? t('error.server'));
 const timerLabel = (min) => min < 60 ? t('minutesShort', { n: min }) : t('hoursShort', { n: min / 60 });
 
-function setStatus(text, error = false) {
-  $('status').textContent = text;
-  $('status').className = 'status' + (error ? ' error' : '');
+let status = { text: '' };
+
+/**
+ * Shows how the last action goes, until the next one or until it is dismissed; not while it
+ * is still `inProgress`. `about` is the airconId of the unit it is about, if any.
+ */
+function setStatus(text, options = {}) {
+  status = { text, ...options };
+  renderStatus();
+}
+
+function renderStatus() {
+  const { text, error, inProgress, about } = status;
+  // Which unit, when the screen does not already show that one.
+  const other = text && (screen === 'manage' || about !== selected) && units.find((u) => u.airconId === about);
+  const line = other ? `${displayName(other)}: ${text}` : text;
+  // Only when it changed: a screen reader speaks it again otherwise.
+  if ($('statusText').textContent !== line) $('statusText').textContent = line;
+  $('status').className = 'status' + (error ? ' error' : '') + (text ? '' : ' idle');
+  $('statusClose').hidden = !text || inProgress;
 }
 
 async function api(method, path, body) {
@@ -123,6 +144,9 @@ async function api(method, path, body) {
   return data;
 }
 
+/** The last poll did not reach the server, and the status says so. */
+let pollFailed = false;
+
 async function refresh() {
   // Don't re-render under someone who is typing a name or an address.
   if (busy || document.activeElement?.tagName === 'INPUT') return;
@@ -130,23 +154,26 @@ async function refresh() {
     units = await api('GET', '/api/units');
     if (!unit()) selected = units[0]?.airconId ?? null;
     render();
-    const u = unit();
-    setStatus(u && !u.online ? errorText(u.error) : '', u && !u.online);
+    // The status is that of the last action; polling only withdraws what it said itself.
+    if (pollFailed) setStatus('');
+    pollFailed = false;
   } catch (e) {
-    setStatus(errorText(e), true);
+    pollFailed = true;
+    setStatus(errorText(e), { error: true });
   }
 }
 
 async function change(body, label, u = unit()) {
   busy = true;
-  setStatus(label + '…');
+  const about = u.airconId;
+  setStatus(label + '…', { inProgress: true, about });
   try {
     const { warning, ...next } = await api('PATCH', `/api/units/${u.airconId}`, body);
     Object.assign(u, next);
     // E.g. the unit has no free account slot: the name is saved, but switching will fail.
-    setStatus(warning ? errorText(warning) : '', !!warning);
+    setStatus(warning ? errorText(warning) : '', { error: !!warning, about });
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true, about });
   } finally {
     busy = false;
     render();
@@ -162,7 +189,7 @@ async function timer(action, body) {
     Object.assign(u, next);
     render();
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true, about: u.airconId });
   }
 }
 
@@ -205,7 +232,7 @@ async function shareDiagnostics(airconId) {
     await navigator.clipboard.writeText(text);
     setStatus(t('diagnosticsCopied'));
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true });
   }
 }
 
@@ -260,19 +287,18 @@ function airflowCard(u, off) {
   const both = u.vaneLR !== null;
   const auto3d = both && u.vane === '3d';
   const dis = off ? 'disabled' : '';
-  const accent = modeColor(u.mode);
   const level = typeof u.fanSpeed === 'number' ? u.fanSpeed : 0;
-  const bars = [1, 2, 3, 4].map((n) => `<button class="bar" data-fan="${n}" aria-label="${escape(fanLabel(n))}" aria-pressed="${u.fanSpeed === n}" ${dis}><span class="${n <= level ? 'lit' : ''}" style="height:${2 + 6 * n}px"></span></button>`).join('');
+  const bars = [1, 2, 3, 4].map((n) => `<button class="bar" data-fan="${n}" aria-label="${escape(`${t('fanSpeed')}: ${fanLabel(n)}`)}" aria-pressed="${u.fanSpeed === n}" ${dis}><span class="${n <= level ? 'lit' : ''}" style="height:${2 + 6 * n}px"></span></button>`).join('');
   const ud = typeof u.vane === 'number' ? u.vane - 1 : null;
   const udSvg = fanSvg('fanUD', FAN_UD, {
     lit: ud === null ? [] : [ud], dot: ud, faint: u.vane === 'swing' || auto3d,
-    labels: [1, 2, 3, 4].map(vaneLabel), pressed: (i) => u.vane === i + 1, disabled: off,
+    labels: [1, 2, 3, 4].map((v) => `${t('vane')}: ${vaneLabel(v)}`), pressed: (i) => u.vane === i + 1, disabled: off,
   });
   const lr = u.vaneLR;
   const lrLit = lr === 6 ? [0, 4] : lr === 7 ? [1, 3] : typeof lr === 'number' ? [lr - 1] : [];
   const lrSvg = both ? fanSvg('fanLR', FAN_LR, {
     lit: lrLit, dot: typeof lr === 'number' && lr <= 5 ? lr - 1 : null, faint: lr === 'swing' || auto3d,
-    labels: [1, 2, 3, 4, 5].map(vaneLRLabel), pressed: (i) => lr === i + 1, disabled: off,
+    labels: [1, 2, 3, 4, 5].map((v) => `${t('vaneLR')}: ${vaneLRLabel(v)}`), pressed: (i) => lr === i + 1, disabled: off,
   }) : '';
   const row = (title, value, control, extra = '') => `
       <div class="af-row${extra}">
@@ -281,14 +307,14 @@ function airflowCard(u, off) {
       </div>`;
   const spread = [6, 7].map((v) => `<button class="pill" data-vane-lr="${v}" aria-pressed="${lr === v}" ${dis}>${vaneLRLabel(v)}</button>`).join('');
   return `
-    <section class="card airflow" style="--flow: ${accent}">
+    <section class="card airflow" style="${modeStyle('flow', u.mode)}">
       <div class="af-head">
         <h2>${t('airflow')}</h2>
         ${both ? `<button class="chip3d" id="auto3d" aria-pressed="${auto3d}" ${dis}>${ICONS.cube}${t('auto3d')}</button>` : ''}
       </div>
-      ${row(t('fanSpeed'), fanLabel(u.fanSpeed), `<button class="pill" data-fan="auto" aria-pressed="${u.fanSpeed === 'auto'}" ${dis}>${t('fan_auto')}</button><div class="bars" role="group" aria-label="${escape(t('fanSpeed'))}">${bars}</div>`)}
-      ${row(t('vane'), vaneLabel(u.vane), `${udSvg}<button class="round" data-vane="swing" aria-label="${escape(t('vane_swing'))}" aria-pressed="${u.vane === 'swing'}" ${dis}>${ICONS.swingUD}</button>`)}
-      ${both ? row(t('vaneLR'), vaneLRLabel(lr), `${lrSvg}<button class="round" data-vane-lr="swing" aria-label="${escape(t('vaneLR_swing'))}" aria-pressed="${lr === 'swing'}" ${dis}>${ICONS.swingLR}</button>`) : ''}
+      ${row(t('fanSpeed'), fanLabel(u.fanSpeed), `<button class="pill" data-fan="auto" aria-label="${escape(`${t('fanSpeed')}: ${t('fan_auto')}`)}" aria-pressed="${u.fanSpeed === 'auto'}" ${dis}>${t('fan_auto')}</button><div class="bars" role="group" aria-label="${escape(t('fanSpeed'))}">${bars}</div>`)}
+      ${row(t('vane'), vaneLabel(u.vane), `${udSvg}<button class="round" data-vane="swing" aria-label="${escape(`${t('vane')}: ${t('vane_swing')}`)}" aria-pressed="${u.vane === 'swing'}" ${dis}>${ICONS.swingUD}</button>`)}
+      ${both ? row(t('vaneLR'), vaneLRLabel(lr), `${lrSvg}<button class="round" data-vane-lr="swing" aria-label="${escape(`${t('vaneLR')}: ${t('vaneLR_swing')}`)}" aria-pressed="${lr === 'swing'}" ${dis}>${ICONS.swingLR}</button>`) : ''}
       ${both ? row(`<span class="minor">${t('spread')}</span>`, null, spread, ' minor-row') : ''}
     </section>`;
 }
@@ -329,7 +355,7 @@ function tile(u) {
     : !u.power ? ['', t('tileOff')]
     : ['on', t('tileOn', { mode: t(u.mode) })];
   return `
-    <button role="tab" aria-selected="${u.airconId === selected}" data-id="${u.airconId}" style="--mode: ${modeColor(u.mode)}">
+    <button role="tab" aria-selected="${u.airconId === selected}" data-id="${u.airconId}" style="${modeStyle('mode', u.mode)}">
       <span class="tile-dot"><span class="dot ${dot}" role="img" aria-label="${escape(standing)}"></span></span>
       <span class="tile-body"><span class="tile-name">${escape(displayName(u))}</span>${
         u.online && u.power ? `<span class="tile-temp">${fmt(u.presetTemp)}°</span>` : ''}</span>
@@ -359,12 +385,11 @@ function renderTiles() {
 
 function render() {
   renderTiles();
+  renderStatus();
 
   const u = unit();
   if (screen === 'manage' || !u) return renderManage();
 
-  const accent = u.power ? modeColor(u.mode) : 'var(--off)';
-  document.documentElement.style.setProperty('--accent', accent);
   const off = !u.online || busy;
   const temp = pendingTemps.get(u.airconId)?.temp ?? u.presetTemp;
   // Only temperatures the unit actually reported.
@@ -374,7 +399,7 @@ function render() {
         u.outdoorTemp != null && `${t('outdoor')} ${fmt(u.outdoorTemp)}°`,
         u.errorCode && `${t('fault')} ${u.errorCode}`,
       ].filter(Boolean).join(' · ')
-    : t('unreachable');
+    : errorText(u.error);
   const clock = (ms) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const failed = u.timerFailed;
   const timerFailed = failed && !u.timers[failed.action]
@@ -399,11 +424,11 @@ function render() {
     </section>`;
 
   $('view').innerHTML = naming + `
-    <section class="card">
+    <section class="card"${u.power ? ` style="${modeStyle('accent', u.mode)}"` : ''}>
       <div class="head">
         <div style="min-width:0">
           <div class="name"><span>${escape(displayName(u))}</span><button class="rename" id="rename" aria-label="${t('rename')}">${ICONS.edit}</button></div>
-          <div class="climate">${climate}</div>
+          <div class="climate${u.online ? '' : ' error'}">${escape(climate)}</div>
         </div>
         ${units.length < 2 ? gearButton() : ''}
         <button class="power ${u.power ? 'on' : ''}" id="power" ${off ? 'disabled' : ''} aria-label="${u.power ? t('turnOff') : t('turnOn')}" aria-pressed="${!!u.power}">${ICONS.power}</button>
@@ -412,7 +437,7 @@ function render() {
       ${u.mode === 'fan' ? `<p class="no-temp">${t('fanNoTemp')}</p>` : `
       <div class="temp">
         <button id="down" ${off || temp <= TEMP_MIN ? 'disabled' : ''} aria-label="${t('colder')}">−</button>
-        <div class="setpoint"><b>${u.online ? fmt(temp) + '°' : '–'}</b><small class="${u.power ? 'on' : ''}">${u.power ? t(u.mode).toLocaleLowerCase(locale) : t('off')}</small></div>
+        <div class="setpoint"><b>${u.online ? fmt(temp) + '°' : '–'}</b><small class="${u.power ? 'on' : ''}">${!u.online ? '' : u.power ? t(u.mode).toLocaleLowerCase(locale) : t('off')}</small></div>
         <button id="up" ${off || temp >= TEMP_MAX ? 'disabled' : ''} aria-label="${t('warmer')}">+</button>
       </div>`}
 
@@ -495,28 +520,28 @@ function renderManage() {
 
   if ($('done')) $('done').onclick = () => { screen = 'unit'; render(); };
   $('scan').onclick = async () => {
-    setStatus(t('searching') + '…');
+    setStatus(t('searching') + '…', { inProgress: true });
     try {
       units = await api('POST', '/api/scan');
       if (!unit()) selected = units[0]?.airconId ?? null;
       render();
       setStatus(t('searchResult', { n: units.length }));
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   };
   $('addForm').onsubmit = async (e) => {
     e.preventDefault();
-    setStatus(t('searching') + '…');
+    setStatus(t('searching') + '…', { inProgress: true });
     try {
       const { warning, ...added } = await api('POST', '/api/units', { host: $('addInput').value.trim() });
       units = units.filter((u) => u.airconId !== added.airconId).concat(added);
       selected = added.airconId;
       screen = 'unit';
       render();
-      setStatus(warning ? errorText(warning) : '', !!warning);
+      setStatus(warning ? errorText(warning) : '', { error: !!warning });
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   };
   document.querySelectorAll('[data-move]').forEach((b) => b.onclick = async () => {
@@ -531,7 +556,7 @@ function renderManage() {
       // Keep the focus on the moved unit's arrow, so moving it further is another press.
       document.querySelector(`[data-move="${b.dataset.move}"][data-by="${b.dataset.by}"]:not(:disabled)`)?.focus();
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   });
   document.querySelectorAll('[data-rename]').forEach((b) => b.onclick = () => rename(units.find((u) => u.airconId === b.dataset.rename)));
@@ -545,10 +570,12 @@ function renderManage() {
       if (selected === u.airconId) selected = units[0]?.airconId ?? null;
       render();
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   });
 }
+
+$('statusClose').onclick = () => setStatus('');
 
 // The gear is drawn with the tiles, or on the unit card when there is only one unit.
 document.addEventListener('click', (e) => {
@@ -568,6 +595,8 @@ $('units').addEventListener('click', (e) => {
 });
 
 await loadMessages();
+$('statusClose').ariaLabel = t('dismiss');
+$('statusClose').innerHTML = ICONS.close;
 refresh();
 setInterval(() => { if (!document.hidden && !pendingTemps.size) refresh(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

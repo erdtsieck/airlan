@@ -53,14 +53,27 @@ data class UnitUi(
         online -> R.string.online
         needsPermission -> R.string.needs_permission
         away -> R.string.not_on_network
+        // Not asked yet, or it has not answered yet: right after starting the app.
+        error == null -> R.string.connecting
         else -> R.string.unreachable
     }
 }
 
 enum class Screen { UNIT, SCHEDULE, MANAGE }
 
-/** A line under the controls: a string, or a plural when [plural] is set, with [arg] as its number. */
-data class Status(val text: Int, val arg: Int? = null, val isError: Boolean = false, val plural: Boolean = false)
+/**
+ * How the last action goes: a string, or a plural when [plural] is set, with [arg] as its
+ * number. One that is still [inProgress] is replaced when the action is over. [airconId] is
+ * the unit it is about, which need not be the one shown by the time it comes.
+ */
+data class Status(
+    val text: Int,
+    val arg: Int? = null,
+    val isError: Boolean = false,
+    val plural: Boolean = false,
+    val inProgress: Boolean = false,
+    val airconId: String? = null,
+)
 
 data class UiState(
     val loaded: Boolean = false,
@@ -81,6 +94,11 @@ data class UiState(
 
     /** What the selected unit is about to be set to, if anything. */
     val pendingTemp get() = selected?.let { pendingTemps[it.stored.airconId] }
+
+    /** The unit the status is about, when the screen does not already show that one. */
+    val statusUnit get() = status?.airconId
+        ?.takeIf { screen == Screen.MANAGE || it != selected?.stored?.airconId }
+        ?.let { id -> units.firstOrNull { it.stored.airconId == id } }
 
     /** On Wi-Fi or Ethernet, where units can be; assumed so until looked at. */
     val onLocalNetwork get() = localAddresses?.isNotEmpty() ?: true
@@ -113,6 +131,8 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
     fun showManage(show: Boolean) = ui.update { it.copy(screen = if (show) Screen.MANAGE else Screen.UNIT, status = null) }
 
     fun showSchedule(show: Boolean) = ui.update { it.copy(screen = if (show) Screen.SCHEDULE else Screen.UNIT, status = null) }
+
+    fun dismissStatus() = ui.update { it.copy(status = null) }
 
     suspend fun refresh() {
         ui.update { it.copy(localAddresses = Discovery.localAddresses(app)) }
@@ -153,7 +173,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
     }
 
     fun scan() = viewModelScope.launch {
-        ui.update { it.copy(scanning = true, status = Status(R.string.searching)) }
+        ui.update { it.copy(scanning = true, status = Status(R.string.searching, inProgress = true)) }
         try {
             val n = repo.scan()
             refresh()
@@ -166,7 +186,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
     }
 
     fun add(host: String, done: () -> Unit) = viewModelScope.launch {
-        ui.update { it.copy(busy = true, status = Status(R.string.searching)) }
+        ui.update { it.copy(busy = true, status = Status(R.string.searching, inProgress = true)) }
         try {
             val unit = repo.add(host)
             ui.update { it.copy(busy = false, selectedId = unit.airconId, screen = Screen.UNIT, status = null) }
@@ -196,7 +216,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
             // Naming a unit claims it: a unit without a free account slot says so now.
             repo.claim(airconId)
         } catch (e: Exception) {
-            fail(e)
+            fail(e, airconId)
         }
     }
 
@@ -226,11 +246,11 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
         viewModelScope.launch {
             ui.update { it.copy(busy = true, status = null) }
             try {
-                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
+                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s, inProgress = true, airconId = id)) } }, change = change)
                 live.update { it + (id to Result.success(next)) }
                 ui.update { it.copy(status = null) }
             } catch (e: Exception) {
-                fail(e)
+                fail(e, id)
             } finally {
                 ui.update { it.copy(busy = false) }
             }
@@ -264,10 +284,10 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
         viewModelScope.launch {
             ui.update { it.copy(busy = true, status = null) }
             try {
-                val reported = repo.setSilent(id, on, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } })
-                ui.update { it.copy(status = if (reported == on) null else Status(R.string.error_silent_not_applied, isError = true)) }
+                val reported = repo.setSilent(id, on, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s, inProgress = true, airconId = id)) } })
+                ui.update { it.copy(status = if (reported == on) null else Status(R.string.error_silent_not_applied, isError = true, airconId = id)) }
             } catch (e: Exception) {
-                fail(e)
+                fail(e, id)
             } finally {
                 ui.update { it.copy(busy = false) }
             }
@@ -315,14 +335,14 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
         try {
             block(id)
         } catch (e: Exception) {
-            fail(e)
+            fail(e, id)
         }
     }
 
-    private fun fail(e: Exception) {
+    private fun fail(e: Exception, airconId: String? = null) {
         Log.w(TAG, "action failed", e)
         val busyFor = (e as? WfRacException)?.retryAfterS?.takeIf { e.code == WfRacException.UNIT_BUSY }
-        ui.update { it.copy(status = Status(errorText(e), arg = busyFor, isError = true)) }
+        ui.update { it.copy(status = Status(errorText(e), arg = busyFor, isError = true, airconId = airconId)) }
     }
 
     companion object {
