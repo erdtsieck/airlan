@@ -224,16 +224,16 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
 
     private fun write(id: String, change: (AirconState) -> AirconState) =
         viewModelScope.launch {
-        ui.update { it.copy(busy = true, status = null) }
-        try {
-            val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
-            live.update { it + (id to Result.success(next)) }
-            ui.update { it.copy(status = null) }
-        } catch (e: Exception) {
-            fail(e)
-        } finally {
-            ui.update { it.copy(busy = false) }
-        }
+            ui.update { it.copy(busy = true, status = null) }
+            try {
+                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
+                live.update { it + (id to Result.success(next)) }
+                ui.update { it.copy(status = null) }
+            } catch (e: Exception) {
+                fail(e)
+            } finally {
+                ui.update { it.copy(busy = false) }
+            }
     }
 
     fun setPower(on: Boolean) = write { it.copy(power = on) }
