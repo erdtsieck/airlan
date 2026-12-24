@@ -99,6 +99,11 @@ def state(lang_living, lang_bed, lang_study):
 
 def shot(name, lang, bottom=False):
     """Captures the screen; keeps the top 1080x1920, or with `bottom` the lowest."""
+    # The emulator drops its Wi-Fi now and then, and the app rightly says so.
+    for _ in range(60):
+        if "Wifi is connected to" in sh("cmd wifi status"):
+            break
+        time.sleep(1)
     time.sleep(4)
     raw = os.path.join(TMP, f"{lang}-{name}.png")
     with open(raw, "wb") as f:
@@ -119,6 +124,7 @@ def demo_status_bar():
     sh("settings put global sysui_demo_allowed 1")
     clock = time.strftime("%H%M", time.gmtime())  # the emulator runs on UTC
     for extra in [
+        "-e command exit",  # Entering twice adds the Wi-Fi icon twice.
         "-e command enter",
         f"-e command clock -e hhmm {clock}",
         "-e command network -e wifi show -e level 4 -e fully true",
@@ -133,6 +139,7 @@ NAMES = {"en": ("Living room", "Bedroom", "Study"), "nl": ("Woonkamer", "Slaapka
 LOCALES = {"en": "en-US", "nl": "nl-NL"}
 
 sh("settings put system font_scale 1.0")
+sh("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural")
 sh("wm density reset")
 sh("cmd uimode night no")
 for lang in ("en", "nl"):
