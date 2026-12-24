@@ -78,6 +78,7 @@
   "namePlaceholder": "e.g. Living room",
   "save": "Save",
   "manage": "Manage units",
+  "dismiss": "Dismiss message",
   "done": "Done",
   "searchNetwork": "Search the network",
   "searchResult": "Found {n} unit(s).",

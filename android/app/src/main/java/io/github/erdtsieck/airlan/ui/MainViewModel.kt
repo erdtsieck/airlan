@@ -59,8 +59,11 @@ data class UnitUi(
 
 enum class Screen { UNIT, SCHEDULE, MANAGE }
 
-/** A line under the controls: a string, or a plural when [plural] is set, with [arg] as its number. */
-data class Status(val text: Int, val arg: Int? = null, val isError: Boolean = false, val plural: Boolean = false)
+/**
+ * How the last action goes: a string, or a plural when [plural] is set, with [arg] as its
+ * number. One that is still [inProgress] is replaced when the action is over.
+ */
+data class Status(val text: Int, val arg: Int? = null, val isError: Boolean = false, val plural: Boolean = false, val inProgress: Boolean = false)
 
 data class UiState(
     val loaded: Boolean = false,
@@ -114,6 +117,8 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
 
     fun showSchedule(show: Boolean) = ui.update { it.copy(screen = if (show) Screen.SCHEDULE else Screen.UNIT, status = null) }
 
+    fun dismissStatus() = ui.update { it.copy(status = null) }
+
     suspend fun refresh() {
         ui.update { it.copy(localAddresses = Discovery.localAddresses(app)) }
         if (ui.value.busy) return
@@ -153,7 +158,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
     }
 
     fun scan() = viewModelScope.launch {
-        ui.update { it.copy(scanning = true, status = Status(R.string.searching)) }
+        ui.update { it.copy(scanning = true, status = Status(R.string.searching, inProgress = true)) }
         try {
             val n = repo.scan()
             refresh()
@@ -166,7 +171,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
     }
 
     fun add(host: String, done: () -> Unit) = viewModelScope.launch {
-        ui.update { it.copy(busy = true, status = Status(R.string.searching)) }
+        ui.update { it.copy(busy = true, status = Status(R.string.searching, inProgress = true)) }
         try {
             val unit = repo.add(host)
             ui.update { it.copy(busy = false, selectedId = unit.airconId, screen = Screen.UNIT, status = null) }
@@ -226,7 +231,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
         viewModelScope.launch {
             ui.update { it.copy(busy = true, status = null) }
             try {
-                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
+                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s, inProgress = true)) } }, change = change)
                 live.update { it + (id to Result.success(next)) }
                 ui.update { it.copy(status = null) }
             } catch (e: Exception) {
@@ -264,7 +269,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
         viewModelScope.launch {
             ui.update { it.copy(busy = true, status = null) }
             try {
-                val reported = repo.setSilent(id, on, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } })
+                val reported = repo.setSilent(id, on, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s, inProgress = true)) } })
                 ui.update { it.copy(status = if (reported == on) null else Status(R.string.error_silent_not_applied, isError = true)) }
             } catch (e: Exception) {
                 fail(e)

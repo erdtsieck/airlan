@@ -63,7 +63,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.IntrinsicMeasurable
@@ -162,20 +164,21 @@ internal fun modeName(mode: Mode?) = stringResource(
 
 // ---------- building blocks ----------
 
+/** A screen: its content, which scrolls, and below it the [status] of the last action, which does not. */
 @Composable
-internal fun Page(content: @Composable ColumnScope.() -> Unit) {
+internal fun Page(status: Status?, onDismissStatus: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalAirColors.current
-    Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
             Modifier
+                .weight(1f)
                 .widthIn(max = 480.dp)
-                .fillMaxSize()
-                .systemBarsPadding()
-                .imePadding()
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             content = content,
         )
+        StatusBar(status, onDismissStatus, Modifier.widthIn(max = 480.dp))
     }
 }
 
@@ -255,23 +258,49 @@ internal fun RoundButton(
     }
 }
 
+/**
+ * How the last action goes: waiting, its result, or why it failed. It has its own place under
+ * the scrolling content rather than over it, so it hides nothing, and stays until the next
+ * action or until it is dismissed, which is possible once the action is over. Screen readers
+ * speak it when it appears or changes.
+ */
 @Composable
-private fun StatusLine(status: Status?) {
+private fun StatusBar(status: Status?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalAirColors.current
-    val text = status?.let {
-        when {
-            it.plural -> pluralStringResource(it.text, it.arg ?: 0, it.arg ?: 0)
-            it.arg != null -> stringResource(it.text, it.arg)
-            else -> stringResource(it.text)
+    if (status == null) return
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = TOUCH)
+            .clip(shape)
+            .background(c.card)
+            .border(1.dp, if (status.isError) c.danger else c.line, shape)
+            .padding(start = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                status.plural -> pluralStringResource(status.text, status.arg ?: 0, status.arg ?: 0)
+                status.arg != null -> stringResource(status.text, status.arg)
+                else -> stringResource(status.text)
+            },
+            color = if (status.isError) c.danger else c.text,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (status.inProgress) {
+            Spacer(Modifier.width(18.dp))
+        } else {
+            Box(
+                Modifier.size(TOUCH).clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(AirIcons.close, stringResource(R.string.dismiss), tint = c.muted, modifier = Modifier.size(20.dp))
+            }
         }
-    } ?: ""
-    Text(
-        text,
-        color = if (status?.isError == true) c.danger else c.muted,
-        fontSize = 14.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    )
+    }
 }
 
 /** Marks a simulated unit next to its name, so it is never mistaken for a real one. */
@@ -317,7 +346,8 @@ fun UnitScreen(
     onCancelOffTimer: () -> Unit,
     onSchedule: () -> Unit,
     onRename: (String, String) -> Unit,
-) = Page {
+    onDismissStatus: () -> Unit,
+) = Page(state.status, onDismissStatus) {
     val c = LocalAirColors.current
     val unit = state.selected ?: return@Page
     val s = unit.state
@@ -401,7 +431,9 @@ fun UnitScreen(
                     },
                     s.errorCode?.let { stringResource(R.string.fault, it) },
                 ).joinToString(" · ")
-                Text(climate, color = c.muted, fontSize = 14.sp)
+                // Out of reach: why, unless "not on this network" says it already.
+                val problem = unit.error.takeUnless { unit.away }
+                Text(problem?.let { stringResource(it) } ?: climate, color = if (problem != null) c.danger else c.muted, fontSize = 14.sp)
             }
             RoundButton(
                 AirIcons.power,
@@ -456,8 +488,6 @@ fun UnitScreen(
         s, unit.stored.aimsBothVanes, enabled = !disabled, onFanSpeed, onVane, onVaneLR, onAuto3d,
         hasSilent = unit.stored.hasSilent, silent = unit.stored.silent, onSilent = onSilent,
     )
-
-    StatusLine(state.status ?: unit.error?.let { Status(it, isError = true) })
 
     if (renaming) {
         RenameDialog(unit.stored.name ?: "", onDismiss = { renaming = false }) {
@@ -795,7 +825,8 @@ fun ManageScreen(
     onMove: (String, Int) -> Unit,
     onForget: (String) -> Unit,
     onShareDiagnostics: (String) -> Unit,
-) = Page {
+    onDismissStatus: () -> Unit,
+) = Page(state.status, onDismissStatus) {
     val c = LocalAirColors.current
     var renaming by remember { mutableStateOf<UnitUi?>(null) }
     var forgetting by remember { mutableStateOf<UnitUi?>(null) }
@@ -896,8 +927,6 @@ fun ManageScreen(
             Pill(stringResource(R.string.add), { onAdd(host) { host = "" } }, enabled = host.isNotBlank() && !state.busy)
         }
     }
-
-    StatusLine(state.status)
 
     renaming?.let { u ->
         RenameDialog(u.stored.name ?: "", onDismiss = { renaming = null }) {

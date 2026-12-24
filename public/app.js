@@ -31,6 +31,7 @@ const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6l6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6-6"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   edit: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
   swingUD: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>',
@@ -109,9 +110,11 @@ const displayName = (u) => u.name ?? `${t('newUnit')} ${units.filter((x) => !x.n
 const errorText = (err) => (`error.${err?.code}` in messages ? t(`error.${err.code}`, { s: err.retryAfterS }) : err?.message ?? t('error.server'));
 const timerLabel = (min) => min < 60 ? t('minutesShort', { n: min }) : t('hoursShort', { n: min / 60 });
 
-function setStatus(text, error = false) {
-  $('status').textContent = text;
-  $('status').className = 'status' + (error ? ' error' : '');
+/** Shows how the last action goes, until the next one or until it is dismissed; not while it is still `inProgress`. */
+function setStatus(text, { error = false, inProgress = false } = {}) {
+  $('statusText').textContent = text;
+  $('status').className = 'status' + (error ? ' error' : '') + (text ? '' : ' idle');
+  $('statusClose').hidden = !text || inProgress;
 }
 
 async function api(method, path, body) {
@@ -126,6 +129,9 @@ async function api(method, path, body) {
   return data;
 }
 
+/** The last poll did not reach the server, and the status says so. */
+let pollFailed = false;
+
 async function refresh() {
   // Don't re-render under someone who is typing a name or an address.
   if (busy || document.activeElement?.tagName === 'INPUT') return;
@@ -133,23 +139,25 @@ async function refresh() {
     units = await api('GET', '/api/units');
     if (!unit()) selected = units[0]?.airconId ?? null;
     render();
-    const u = unit();
-    setStatus(u && !u.online ? errorText(u.error) : '', u && !u.online);
+    // The status is that of the last action; polling only withdraws what it said itself.
+    if (pollFailed) setStatus('');
+    pollFailed = false;
   } catch (e) {
-    setStatus(errorText(e), true);
+    pollFailed = true;
+    setStatus(errorText(e), { error: true });
   }
 }
 
 async function change(body, label, u = unit()) {
   busy = true;
-  setStatus(label + '…');
+  setStatus(label + '…', { inProgress: true });
   try {
     const { warning, ...next } = await api('PATCH', `/api/units/${u.airconId}`, body);
     Object.assign(u, next);
     // E.g. the unit has no free account slot: the name is saved, but switching will fail.
-    setStatus(warning ? errorText(warning) : '', !!warning);
+    setStatus(warning ? errorText(warning) : '', { error: !!warning });
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true });
   } finally {
     busy = false;
     render();
@@ -165,7 +173,7 @@ async function timer(action, body) {
     Object.assign(u, next);
     render();
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true });
   }
 }
 
@@ -208,7 +216,7 @@ async function shareDiagnostics(airconId) {
     await navigator.clipboard.writeText(text);
     setStatus(t('diagnosticsCopied'));
   } catch (e) {
-    setStatus(errorText(e), true);
+    setStatus(errorText(e), { error: true });
   }
 }
 
@@ -374,7 +382,7 @@ function render() {
         u.outdoorTemp != null && `${t('outdoor')} ${fmt(u.outdoorTemp)}°`,
         u.errorCode && `${t('fault')} ${u.errorCode}`,
       ].filter(Boolean).join(' · ')
-    : t('unreachable');
+    : errorText(u.error);
   const clock = (ms) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const failed = u.timerFailed;
   const timerFailed = failed && !u.timers[failed.action]
@@ -403,7 +411,7 @@ function render() {
       <div class="head">
         <div style="min-width:0">
           <div class="name"><span>${escape(displayName(u))}</span><button class="rename" id="rename" aria-label="${t('rename')}">${ICONS.edit}</button></div>
-          <div class="climate">${climate}</div>
+          <div class="climate${u.online ? '' : ' error'}">${escape(climate)}</div>
         </div>
         ${units.length < 2 ? gearButton() : ''}
         <button class="power ${u.power ? 'on' : ''}" id="power" ${off ? 'disabled' : ''} aria-label="${u.power ? t('turnOff') : t('turnOn')}" aria-pressed="${!!u.power}">${ICONS.power}</button>
@@ -495,28 +503,28 @@ function renderManage() {
 
   if ($('done')) $('done').onclick = () => { screen = 'unit'; render(); };
   $('scan').onclick = async () => {
-    setStatus(t('searching') + '…');
+    setStatus(t('searching') + '…', { inProgress: true });
     try {
       units = await api('POST', '/api/scan');
       if (!unit()) selected = units[0]?.airconId ?? null;
       render();
       setStatus(t('searchResult', { n: units.length }));
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   };
   $('addForm').onsubmit = async (e) => {
     e.preventDefault();
-    setStatus(t('searching') + '…');
+    setStatus(t('searching') + '…', { inProgress: true });
     try {
       const { warning, ...added } = await api('POST', '/api/units', { host: $('addInput').value.trim() });
       units = units.filter((u) => u.airconId !== added.airconId).concat(added);
       selected = added.airconId;
       screen = 'unit';
       render();
-      setStatus(warning ? errorText(warning) : '', !!warning);
+      setStatus(warning ? errorText(warning) : '', { error: !!warning });
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   };
   document.querySelectorAll('[data-move]').forEach((b) => b.onclick = async () => {
@@ -531,7 +539,7 @@ function renderManage() {
       // Keep the focus on the moved unit's arrow, so moving it further is another press.
       document.querySelector(`[data-move="${b.dataset.move}"][data-by="${b.dataset.by}"]:not(:disabled)`)?.focus();
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   });
   document.querySelectorAll('[data-rename]').forEach((b) => b.onclick = () => rename(units.find((u) => u.airconId === b.dataset.rename)));
@@ -545,10 +553,12 @@ function renderManage() {
       if (selected === u.airconId) selected = units[0]?.airconId ?? null;
       render();
     } catch (e) {
-      setStatus(errorText(e), true);
+      setStatus(errorText(e), { error: true });
     }
   });
 }
+
+$('statusClose').onclick = () => setStatus('');
 
 // The gear is drawn with the tiles, or on the unit card when there is only one unit.
 document.addEventListener('click', (e) => {
@@ -568,6 +578,8 @@ $('units').addEventListener('click', (e) => {
 });
 
 await loadMessages();
+$('statusClose').ariaLabel = t('dismiss');
+$('statusClose').innerHTML = ICONS.close;
 refresh();
 setInterval(() => { if (!document.hidden && !pendingTemps.size) refresh(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

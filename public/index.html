@@ -137,8 +137,16 @@
   .cancel { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); }
   .hint { color: var(--muted); font-size: 14px; margin: 0; }
 
-  .status { min-height: 20px; text-align: center; font-size: 14px; color: var(--muted); }
-  .status.error, .hint.error { color: var(--danger); }
+  /* How the last action goes. It keeps to the bottom of the window, so it is seen wherever the page is scrolled to. */
+  .status { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; align-items: center; min-height: 48px; padding-left: 18px;
+    font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .status p { flex: 1; margin: 0; padding: 12px 0; }
+  .status button { width: 48px; height: 48px; display: grid; place-items: center; color: var(--muted); }
+  .status svg { width: 20px; height: 20px; }
+  /* Nothing to say: invisible, but still there for screen readers to notice what comes. */
+  .status.idle { opacity: 0; pointer-events: none; }
+  .status.error { border-color: var(--danger); }
+  .status.error p, .hint.error, .climate.error { color: var(--danger); }
   .hint.error { margin-bottom: 10px; }
   .gear { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: var(--card);
     display: grid; place-items: center; color: var(--muted); }
@@ -172,7 +180,7 @@
 <main>
   <nav class="units" role="tablist" id="units" hidden></nav>
   <div id="view"></div>
-  <p class="status" id="status" role="status"></p>
+  <div class="status idle" id="status"><p id="statusText" role="status"></p><button id="statusClose" hidden></button></div>
 </main>
 
 <script type="module" src="app.js"></script>

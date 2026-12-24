@@ -137,6 +137,7 @@ private fun App(vm: MainViewModel) {
             onSkip = vm::skipNext,
             onUnskip = vm::unskip,
             onPause = vm::pauseSchedule,
+            onDismissStatus = vm::dismissStatus,
         )
         state.screen == Screen.MANAGE || (state.loaded && state.units.isEmpty()) -> ManageScreen(
             state = state,
@@ -155,6 +156,7 @@ private fun App(vm: MainViewModel) {
                     .putExtra(Intent.EXTRA_TEXT, vm.diagnostics(id))
                 context.startActivity(Intent.createChooser(send, shareDiagnostics))
             },
+            onDismissStatus = vm::dismissStatus,
         )
         else -> UnitScreen(
             state = state,
@@ -173,6 +175,7 @@ private fun App(vm: MainViewModel) {
             onCancelOffTimer = vm::cancelOffTimer,
             onSchedule = { vm.showSchedule(true) },
             onRename = vm::rename,
+            onDismissStatus = vm::dismissStatus,
         )
     }
 }

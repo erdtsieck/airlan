@@ -45,6 +45,7 @@ object AirIcons {
     val up = stroke(2f, "M6 15l6-6l6 6")
     val back = stroke(2f, "M15 6l-6 6l6 6")
     val forward = stroke(2f, "M9 6l6 6l-6 6")
+    val close = stroke(2f, "M6 6l12 12M18 6L6 18")
     val plus = stroke(2.2f, "M12 5v14M5 12h14")
     val down = stroke(2f, "M6 9l6 6l6-6")
     val edit = stroke(2f, "M4 20h4L19 9l-4-4L4 16z")
