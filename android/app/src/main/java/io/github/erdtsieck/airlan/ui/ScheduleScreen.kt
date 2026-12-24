@@ -219,7 +219,7 @@ fun ScheduleScreen(
     onUnskip: () -> Unit,
     onPause: (LocalDate?) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) {
+) = Page(state.status, onDismissStatus) { wide ->
     BackHandler(onBack = onBack)
     val c = LocalAirColors.current
     val schedule = unit.stored.schedule
@@ -237,60 +237,72 @@ fun ScheduleScreen(
 
     if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
 
-    if (schedule.rules.isNotEmpty()) {
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(nextText(schedule), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = c.text, modifier = Modifier.weight(1f))
-                if (schedule.run != null) {
-                    Spacer(Modifier.width(12.dp))
-                    Pill(stringResource(R.string.skip), onSkip)
-                }
-            }
-            schedule.skipAt?.let { skipped ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Hint(stringResource(R.string.skipped, clockTime(skipped)), Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    Pill(stringResource(R.string.unskip), onUnskip)
-                }
-            }
-            LastOutcome(schedule)
-            WeekStrip(schedule.rules, Modifier.padding(top = 14.dp))
-        }
-
-        Card {
-            schedule.rules.forEachIndexed { i, rule ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-                RuleRow(rule, onClick = { editing = rule }, onEnable = { onEnable(rule.id, it) })
-            }
-        }
+    val addRule = @Composable {
+        Pill(
+            stringResource(R.string.add_rule),
+            { editing = ScheduleRule(newRuleId(), TimerAction.ON, 7 * 60, WEEKDAYS) },
+            Modifier.padding(bottom = 10.dp).fillMaxWidth(),
+            filled = c.text,
+            textColor = c.bg,
+            icon = AirIcons.plus,
+        )
     }
 
-    Pill(
-        stringResource(R.string.add_rule),
-        { editing = ScheduleRule(newRuleId(), TimerAction.ON, 7 * 60, WEEKDAYS) },
-        Modifier.fillMaxWidth(),
-        filled = c.text,
-        textColor = c.bg,
-        icon = AirIcons.plus,
+    Columns(
+        wide,
+        first = {
+            if (schedule.rules.isEmpty()) {
+                addRule()
+            } else {
+                Card {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(nextText(schedule), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = c.text, modifier = Modifier.weight(1f))
+                        if (schedule.run != null) {
+                            Spacer(Modifier.width(12.dp))
+                            Pill(stringResource(R.string.skip), onSkip)
+                        }
+                    }
+                    schedule.skipAt?.let { skipped ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            Hint(stringResource(R.string.skipped, clockTime(skipped)), Modifier.weight(1f))
+                            Spacer(Modifier.width(12.dp))
+                            Pill(stringResource(R.string.unskip), onUnskip)
+                        }
+                    }
+                    LastOutcome(schedule)
+                    WeekStrip(schedule.rules, Modifier.padding(top = 14.dp))
+                }
+            }
+        },
+        then = {
+            if (schedule.rules.isNotEmpty()) {
+                Card {
+                    schedule.rules.forEachIndexed { i, rule ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                        RuleRow(rule, onClick = { editing = rule }, onEnable = { onEnable(rule.id, it) })
+                    }
+                }
+                addRule()
+            }
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val paused = schedule.pausedUntil
+                    Column(Modifier.weight(1f)) {
+                        if (paused != null) {
+                            Text(stringResource(R.string.paused_until, dateText(paused)), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = c.text)
+                        } else {
+                            Heading(stringResource(R.string.pause_title))
+                            Hint(stringResource(R.string.pause_hint))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    if (paused != null) Pill(stringResource(R.string.resume), { onPause(null) }) else Pill(stringResource(R.string.pause), { pausing = true })
+                }
+            }
+
+            Hint(stringResource(R.string.schedule_phone_hint), Modifier.padding(horizontal = 4.dp))
+        },
     )
-
-    Card(Modifier.padding(top = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val paused = schedule.pausedUntil
-            Column(Modifier.weight(1f)) {
-                if (paused != null) {
-                    Text(stringResource(R.string.paused_until, dateText(paused)), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = c.text)
-                } else {
-                    Heading(stringResource(R.string.pause_title))
-                    Hint(stringResource(R.string.pause_hint))
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            if (paused != null) Pill(stringResource(R.string.resume), { onPause(null) }) else Pill(stringResource(R.string.pause), { pausing = true })
-        }
-    }
-
-    Hint(stringResource(R.string.schedule_phone_hint), Modifier.padding(horizontal = 4.dp))
 
     editing?.let { rule ->
         RuleSheet(

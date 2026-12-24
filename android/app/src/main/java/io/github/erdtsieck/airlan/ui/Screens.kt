@@ -19,10 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -114,7 +113,8 @@ private val CHIP_PADDING = 8.dp
 
 /**
  * Equal buttons side by side, [maxColumns] to a row, or fewer when the longest label would
- * not fit (a large font, a narrow screen, a long translation): then they wrap onto more rows.
+ * not fit (a large font, a narrow column, a long translation): then they wrap onto more rows,
+ * all equally long so that none is left over.
  * Labels are measured, so a button never cuts its text off. [chrome] is the width a button
  * adds around its label (padding, icon, border).
  */
@@ -132,12 +132,11 @@ private fun FittingGrid(
     // A little slack for rounding.
     val needed = with(density) { labels.maxOf { measurer.measure(it, style, maxLines = 1).size.width }.toDp() } + chrome + 2.dp
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = (maxColumns downTo 1).first { n -> n == 1 || (maxWidth - GAP * (n - 1)) / n >= needed }
+        val columns = (maxColumns downTo 1).first { n -> n == 1 || (labels.size % n == 0 && (maxWidth - GAP * (n - 1)) / n >= needed) }
         Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
             labels.indices.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
                     row.forEach { i -> item(i, Modifier.weight(1f)) }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -164,21 +163,49 @@ internal fun modeName(mode: Mode?) = stringResource(
 
 // ---------- building blocks ----------
 
-/** A screen: its content, which scrolls, and below it the [status] of the last action, which does not. */
+private val PAGE_PADDING = 16.dp
+private val COLUMN_GAP = 16.dp
+
+/** The widest a column of cards gets, and the least it needs to stand beside another at the normal font size. */
+private val COLUMN_MAX = 448.dp
+private val COLUMN_MIN = 280.dp
+
+/**
+ * A screen: its content, which scrolls, and below it the [status] of the last action, which
+ * does not. The content is told whether the window is wide enough for two columns (a tablet,
+ * an unfolded phone, a phone on its side); see [Columns].
+ */
 @Composable
-internal fun Page(status: Status?, onDismissStatus: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun Page(status: Status?, onDismissStatus: () -> Unit, content: @Composable ColumnScope.(wide: Boolean) -> Unit) {
     val c = LocalAirColors.current
-    Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(
-            Modifier
-                .weight(1f)
-                .widthIn(max = 480.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            content = content,
-        )
-        StatusBar(status, onDismissStatus, Modifier.widthIn(max = 480.dp))
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
+        val columnMin = COLUMN_MIN * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val wide = maxWidth >= columnMin * 2 + COLUMN_GAP + PAGE_PADDING * 2
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .widthIn(max = (if (wide) COLUMN_MAX * 2 + COLUMN_GAP else COLUMN_MAX) + PAGE_PADDING * 2)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(PAGE_PADDING),
+            ) { content(wide) }
+            StatusBar(status, onDismissStatus, Modifier.widthIn(max = COLUMN_MAX + PAGE_PADDING * 2))
+        }
+    }
+}
+
+/** What comes [first] and what comes after it: side by side when [wide], else one below the other. */
+@Composable
+internal fun ColumnScope.Columns(wide: Boolean, first: @Composable ColumnScope.() -> Unit, then: @Composable ColumnScope.() -> Unit) {
+    if (wide) {
+        Row(horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
+            Column(Modifier.weight(1f), content = first)
+            Column(Modifier.weight(1f), content = then)
+        }
+    } else {
+        first()
+        then()
     }
 }
 
@@ -347,7 +374,7 @@ fun UnitScreen(
     onSchedule: () -> Unit,
     onRename: (String, String) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) {
+) = Page(state.status, onDismissStatus) { wide ->
     val c = LocalAirColors.current
     val unit = state.selected ?: return@Page
     val s = unit.state
@@ -363,130 +390,136 @@ fun UnitScreen(
     if (!state.onLocalNetwork) Card(accent = c.heat.fill) { Hint(stringResource(R.string.home_network_only)) }
     if (unit.needsPermission) NetworkPermissionCard(permission)
 
-    if (unit.stored.name == null) {
-        var name by remember(unit.stored.airconId) { mutableStateOf("") }
-        Card(accent = c.cool.fill) {
-            Heading(stringResource(R.string.name_this_unit))
-            Hint(stringResource(R.string.name_hint))
-            // The address and MAC tell new units apart, also from what other apps show.
-            Text(
-                unit.stored.host + " · " + stringResource(R.string.unit_mac, unit.stored.macLabel),
-                color = c.text,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    placeholder = { Text(stringResource(R.string.name_placeholder)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onRename(unit.stored.airconId, name) }),
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Pill(stringResource(R.string.save), { onRename(unit.stored.airconId, name) }, enabled = name.isNotBlank(), filled = c.text, textColor = c.bg)
+    Columns(
+        wide,
+        first = {
+            if (unit.stored.name == null) {
+                var name by remember(unit.stored.airconId) { mutableStateOf("") }
+                Card(accent = c.cool.fill) {
+                    Heading(stringResource(R.string.name_this_unit))
+                    Hint(stringResource(R.string.name_hint))
+                    // The address and MAC tell new units apart, also from what other apps show.
+                    Text(
+                        unit.stored.host + " · " + stringResource(R.string.unit_mac, unit.stored.macLabel),
+                        color = c.text,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it.take(40) },
+                            placeholder = { Text(stringResource(R.string.name_placeholder)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onRename(unit.stored.airconId, name) }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Pill(stringResource(R.string.save), { onRename(unit.stored.airconId, name) }, enabled = name.isNotBlank(), filled = c.text, textColor = c.bg)
+                    }
+                }
             }
-        }
-    }
 
-    val color = if (s?.power == true) c.of(s.mode) else ModeColor(c.off)
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            val color = if (s?.power == true) c.of(s.mode) else ModeColor(c.off)
+            Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The name comes first and in full: what does not fit beside it (the Demo badge,
-                    // the pencil) moves to the next line instead of squeezing the name to "W…".
-                    FlowRow(
-                        Modifier.weight(1f),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(displayName(state, unit), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (unit.stored.demo) DemoBadge(Modifier.padding(start = 8.dp))
-                            // Drawn small, but wide enough to hit: nothing else to tap comes within [TOUCH] of its middle.
-                            Box(Modifier.width(TOUCH), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    AirIcons.edit,
-                                    stringResource(R.string.rename),
-                                    tint = c.muted,
-                                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { renaming = true }.padding(6.dp),
-                                )
+                            // The name comes first and in full: what does not fit beside it (the Demo badge,
+                            // the pencil) moves to the next line instead of squeezing the name to "W…".
+                            FlowRow(
+                                Modifier.weight(1f),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(displayName(state, unit), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (unit.stored.demo) DemoBadge(Modifier.padding(start = 8.dp))
+                                    // Drawn small, but wide enough to hit: nothing else to tap comes within [TOUCH] of its middle.
+                                    Box(Modifier.width(TOUCH), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            AirIcons.edit,
+                                            stringResource(R.string.rename),
+                                            tint = c.muted,
+                                            modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { renaming = true }.padding(6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (single) {
+                                Spacer(Modifier.width(8.dp))
+                                RoundButton(AirIcons.gear, stringResource(R.string.manage), onManage, 36.dp, enabled = true)
+                                Spacer(Modifier.width(8.dp))
                             }
                         }
+                        val climate = if (s == null) stringResource(unit.availability)
+                        else listOfNotNull(
+                            when {
+                                s.indoorTemp != null && s.outdoorTemp != null -> stringResource(R.string.climate, fmt(s.indoorTemp), fmt(s.outdoorTemp))
+                                s.indoorTemp != null -> stringResource(R.string.climate_indoor, fmt(s.indoorTemp))
+                                else -> null
+                            },
+                            s.errorCode?.let { stringResource(R.string.fault, it) },
+                        ).joinToString(" · ")
+                        // Out of reach: why, unless "not on this network" says it already.
+                        val problem = unit.error.takeUnless { unit.away }
+                        Text(problem?.let { stringResource(it) } ?: climate, color = if (problem != null) c.danger else c.muted, fontSize = 14.sp)
                     }
-                    if (single) {
-                        Spacer(Modifier.width(8.dp))
-                        RoundButton(AirIcons.gear, stringResource(R.string.manage), onManage, 36.dp, enabled = true)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                }
-                val climate = if (s == null) stringResource(unit.availability)
-                else listOfNotNull(
-                    when {
-                        s.indoorTemp != null && s.outdoorTemp != null -> stringResource(R.string.climate, fmt(s.indoorTemp), fmt(s.outdoorTemp))
-                        s.indoorTemp != null -> stringResource(R.string.climate_indoor, fmt(s.indoorTemp))
-                        else -> null
-                    },
-                    s.errorCode?.let { stringResource(R.string.fault, it) },
-                ).joinToString(" · ")
-                // Out of reach: why, unless "not on this network" says it already.
-                val problem = unit.error.takeUnless { unit.away }
-                Text(problem?.let { stringResource(it) } ?: climate, color = if (problem != null) c.danger else c.muted, fontSize = 14.sp)
-            }
-            RoundButton(
-                AirIcons.power,
-                stringResource(if (s?.power == true) R.string.turn_off else R.string.turn_on),
-                { onPower(s?.power != true) },
-                52.dp,
-                enabled = !disabled,
-                filled = if (s?.power == true) color.fill else c.line,
-            )
-        }
-
-        // Fan only has no temperature to set: one quiet line instead of the setpoint.
-        if (s?.mode == Mode.FAN) {
-            Text(
-                stringResource(R.string.fan_no_temp),
-                color = c.muted,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
-            )
-        } else {
-            val temp = state.pendingTemp ?: s?.presetTemp
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                RoundButton(null, stringResource(R.string.colder), { onNudge(-0.5) }, 56.dp, enabled = !disabled && (temp ?: 0.0) > TEMP_MIN, text = "−")
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (s == null) "–" else fmt(temp) + "°", fontSize = 52.sp, fontWeight = FontWeight.Light, color = color.fill, lineHeight = 56.sp)
-                    // Which mode the unit runs in, in its colour; "off" when it is off.
-                    Text(
-                        if (s?.power == true) modeName(s.mode).lowercase(LocalConfiguration.current.locales[0]) else stringResource(R.string.off),
-                        color = if (s?.power == true) color.ink else c.muted,
-                        fontSize = 13.sp,
-                        fontWeight = if (s?.power == true) FontWeight.Medium else FontWeight.Normal,
+                    RoundButton(
+                        AirIcons.power,
+                        stringResource(if (s?.power == true) R.string.turn_off else R.string.turn_on),
+                        { onPower(s?.power != true) },
+                        52.dp,
+                        enabled = !disabled,
+                        filled = if (s?.power == true) color.fill else c.line,
                     )
                 }
-                RoundButton(null, stringResource(R.string.warmer), { onNudge(0.5) }, 56.dp, enabled = !disabled && (temp ?: 99.0) < TEMP_MAX, text = "+")
+
+                // Fan only has no temperature to set: one quiet line instead of the setpoint.
+                if (s?.mode == Mode.FAN) {
+                    Text(
+                        stringResource(R.string.fan_no_temp),
+                        color = c.muted,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
+                    )
+                } else {
+                    val temp = state.pendingTemp ?: s?.presetTemp
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        RoundButton(null, stringResource(R.string.colder), { onNudge(-0.5) }, 56.dp, enabled = !disabled && (temp ?: 0.0) > TEMP_MIN, text = "−")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (s == null) "–" else fmt(temp) + "°", fontSize = 52.sp, fontWeight = FontWeight.Light, color = color.fill, lineHeight = 56.sp)
+                            // Which mode the unit runs in, in its colour; "off" when it is off.
+                            Text(
+                                if (s?.power == true) modeName(s.mode).lowercase(LocalConfiguration.current.locales[0]) else stringResource(R.string.off),
+                                color = if (s?.power == true) color.ink else c.muted,
+                                fontSize = 13.sp,
+                                fontWeight = if (s?.power == true) FontWeight.Medium else FontWeight.Normal,
+                            )
+                        }
+                        RoundButton(null, stringResource(R.string.warmer), { onNudge(0.5) }, 56.dp, enabled = !disabled && (temp ?: 99.0) < TEMP_MAX, text = "+")
+                    }
+                }
+
+                ModeSelector(s?.mode, on = s?.power == true, enabled = !disabled, onMode, Modifier.padding(top = 14.dp))
             }
-        }
+        },
+        then = {
+            TimersCard(
+                unit = unit.stored,
+                power = s?.power == true,
+                enabled = !disabled,
+                onOffTimer = onOffTimer,
+                onCancelOffTimer = onCancelOffTimer,
+                onSchedule = onSchedule,
+            )
 
-        ModeSelector(s?.mode, on = s?.power == true, enabled = !disabled, onMode, Modifier.padding(top = 14.dp))
-    }
-
-    TimersCard(
-        unit = unit.stored,
-        power = s?.power == true,
-        enabled = !disabled,
-        onOffTimer = onOffTimer,
-        onCancelOffTimer = onCancelOffTimer,
-        onSchedule = onSchedule,
-    )
-
-    AirflowCard(
-        s, unit.stored.aimsBothVanes, enabled = !disabled, onFanSpeed, onVane, onVaneLR, onAuto3d,
-        hasSilent = unit.stored.hasSilent, silent = unit.stored.silent, onSilent = onSilent,
+            AirflowCard(
+                s, unit.stored.aimsBothVanes, enabled = !disabled, onFanSpeed, onVane, onVaneLR, onAuto3d,
+                hasSilent = unit.stored.hasSilent, silent = unit.stored.silent, onSilent = onSilent,
+            )
+        },
     )
 
     if (renaming) {
@@ -826,7 +859,7 @@ fun ManageScreen(
     onForget: (String) -> Unit,
     onShareDiagnostics: (String) -> Unit,
     onDismissStatus: () -> Unit,
-) = Page(state.status, onDismissStatus) {
+) = Page(state.status, onDismissStatus) { wide ->
     val c = LocalAirColors.current
     var renaming by remember { mutableStateOf<UnitUi?>(null) }
     var forgetting by remember { mutableStateOf<UnitUi?>(null) }
@@ -845,88 +878,94 @@ fun ManageScreen(
     // the units already known stay listed, and the demo unit works as ever.
     if (!state.networkAllowed) NetworkPermissionCard(permission)
 
-    if (state.networkAllowed || state.units.isNotEmpty()) Card {
-        if (state.units.isEmpty()) Hint(stringResource(R.string.no_units))
-        state.units.forEachIndexed { i, u ->
-            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-            val name = displayName(state, u)
-            // A demo unit has no address; say what it is instead.
-            val detail = (if (u.stored.demo) stringResource(R.string.demo_badge) else u.stored.host) + " · " + stringResource(u.availability)
-            val mac = if (u.stored.demo) null else stringResource(R.string.unit_mac, u.stored.macLabel)
-            val actions = listOf(stringResource(R.string.rename), stringResource(R.string.forget))
-            Column(Modifier.padding(vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(name, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Hint(detail)
-                    }
-                    // The tiles on the unit screen follow this order.
-                    if (state.units.size > 1) {
-                        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(TOUCH - ARROW)) {
-                            RoundButton(AirIcons.up, stringResource(R.string.move_up, name), { onMove(u.stored.airconId, -1) }, ARROW, enabled = i > 0)
-                            RoundButton(AirIcons.down, stringResource(R.string.move_down, name), { onMove(u.stored.airconId, 1) }, ARROW, enabled = i < state.units.lastIndex)
+    Columns(
+        wide,
+        first = {
+            if (state.networkAllowed || state.units.isNotEmpty()) Card {
+                if (state.units.isEmpty()) Hint(stringResource(R.string.no_units))
+                state.units.forEachIndexed { i, u ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                    val name = displayName(state, u)
+                    // A demo unit has no address; say what it is instead.
+                    val detail = (if (u.stored.demo) stringResource(R.string.demo_badge) else u.stored.host) + " · " + stringResource(u.availability)
+                    val mac = if (u.stored.demo) null else stringResource(R.string.unit_mac, u.stored.macLabel)
+                    val actions = listOf(stringResource(R.string.rename), stringResource(R.string.forget))
+                    Column(Modifier.padding(vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Hint(detail)
+                            }
+                            // The tiles on the unit screen follow this order.
+                            if (state.units.size > 1) {
+                                Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(TOUCH - ARROW)) {
+                                    RoundButton(AirIcons.up, stringResource(R.string.move_up, name), { onMove(u.stored.airconId, -1) }, ARROW, enabled = i > 0)
+                                    RoundButton(AirIcons.down, stringResource(R.string.move_down, name), { onMove(u.stored.airconId, 1) }, ARROW, enabled = i < state.units.lastIndex)
+                                }
+                            }
                         }
+                        // Full width, below the arrows: a MAC address does not break nicely.
+                        if (mac != null) Hint(mac)
+                        FittingGrid(actions, maxColumns = 2, chrome = CHIP_PADDING * 2 + 2.dp, Modifier.padding(top = 10.dp)) { b, modifier ->
+                            if (b == 0) Pill(actions[0], { renaming = u }, modifier, horizontalPadding = CHIP_PADDING)
+                            else Pill(actions[1], { forgetting = u }, modifier, textColor = c.danger, horizontalPadding = CHIP_PADDING)
+                        }
+                        // Needed rarely, so a quiet link rather than a third button.
+                        Text(
+                            stringResource(R.string.share_diagnostics),
+                            color = c.muted,
+                            fontSize = 14.sp,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { onShareDiagnostics(u.stored.airconId) }
+                                .heightIn(min = 40.dp)
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                        )
                     }
                 }
-                // Full width, below the arrows: a MAC address does not break nicely.
-                if (mac != null) Hint(mac)
-                FittingGrid(actions, maxColumns = 2, chrome = CHIP_PADDING * 2 + 2.dp, Modifier.padding(top = 10.dp)) { b, modifier ->
-                    if (b == 0) Pill(actions[0], { renaming = u }, modifier, horizontalPadding = CHIP_PADDING)
-                    else Pill(actions[1], { forgetting = u }, modifier, textColor = c.danger, horizontalPadding = CHIP_PADDING)
+                if (state.networkAllowed) {
+                    Pill(
+                        stringResource(R.string.search_network),
+                        onScan,
+                        Modifier.padding(top = 12.dp),
+                        enabled = !state.scanning,
+                        filled = c.text,
+                        textColor = c.bg,
+                    )
                 }
-                // Needed rarely, so a quiet link rather than a third button.
-                Text(
-                    stringResource(R.string.share_diagnostics),
-                    color = c.muted,
-                    fontSize = 14.sp,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) { onShareDiagnostics(u.stored.airconId) }
-                        .heightIn(min = 40.dp)
-                        .padding(horizontal = 4.dp, vertical = 10.dp),
-                )
             }
-        }
-        if (state.networkAllowed) {
-            Pill(
-                stringResource(R.string.search_network),
-                onScan,
-                Modifier.padding(top = 12.dp),
-                enabled = !state.scanning,
-                filled = c.text,
-                textColor = c.bg,
-            )
-        }
-    }
+        },
+        then = {
+            if (state.units.none { it.stored.demo }) {
+                Card {
+                    Heading(stringResource(R.string.demo_title))
+                    Hint(stringResource(R.string.demo_hint))
+                    Pill(stringResource(R.string.try_demo), onDemo, Modifier.padding(top = 12.dp))
+                }
+            }
 
-    if (state.units.none { it.stored.demo }) {
-        Card {
-            Heading(stringResource(R.string.demo_title))
-            Hint(stringResource(R.string.demo_hint))
-            Pill(stringResource(R.string.try_demo), onDemo, Modifier.padding(top = 12.dp))
-        }
-    }
-
-    if (state.networkAllowed) Card {
-        var host by remember { mutableStateOf("") }
-        Heading(stringResource(R.string.add_by_address))
-        Hint(stringResource(R.string.add_by_address_hint))
-        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
-                placeholder = { Text("192.168.1.50") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onAdd(host) { host = "" } }),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Pill(stringResource(R.string.add), { onAdd(host) { host = "" } }, enabled = host.isNotBlank() && !state.busy)
-        }
-    }
+            if (state.networkAllowed) Card {
+                var host by remember { mutableStateOf("") }
+                Heading(stringResource(R.string.add_by_address))
+                Hint(stringResource(R.string.add_by_address_hint))
+                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                        placeholder = { Text("192.168.1.50") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onAdd(host) { host = "" } }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Pill(stringResource(R.string.add), { onAdd(host) { host = "" } }, enabled = host.isNotBlank() && !state.busy)
+                }
+            }
+        },
+    )
 
     renaming?.let { u ->
         RenameDialog(u.stored.name ?: "", onDismiss = { renaming = null }) {
