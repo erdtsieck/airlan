@@ -91,7 +91,9 @@ const TEMP_MIN = 16, TEMP_MAX = 30;
 let units = [];
 let selected = null;
 try { selected = localStorage.getItem('airlan.selected'); } catch {}
-let pendingTemp = null, tempTimer = null, busy = false;
+let busy = false;
+// airconId -> { temp, timer }: the set temperature tapped but not yet taken by that unit.
+const pendingTemps = new Map();
 let screen = 'unit'; // 'unit' | 'manage'
 
 const $ = (id) => document.getElementById(id);
@@ -165,15 +167,20 @@ async function timer(action, body) {
 }
 
 function nudgeTemp(delta) {
+  // The unit is the one shown at the tap, not whichever is shown when the taps have stopped.
   const u = unit();
-  pendingTemp = Math.min(TEMP_MAX, Math.max(TEMP_MIN, (pendingTemp ?? u.presetTemp) + delta));
+  const id = u.airconId;
+  const before = pendingTemps.get(id);
+  const pending = { temp: Math.min(TEMP_MAX, Math.max(TEMP_MIN, (before?.temp ?? u.presetTemp) + delta)) };
+  pendingTemps.set(id, pending);
   render();
   // The module wants to be addressed calmly: only send once the taps have stopped.
-  clearTimeout(tempTimer);
-  tempTimer = setTimeout(async () => {
-    const temp = pendingTemp;
-    await change({ presetTemp: temp }, t('setTo', { temp: fmt(temp) }));
-    pendingTemp = null;
+  clearTimeout(before?.timer);
+  pending.timer = setTimeout(async () => {
+    const target = units.find((x) => x.airconId === id); // Gone when forgotten meanwhile.
+    if (target) await change({ presetTemp: pending.temp }, t('setTo', { temp: fmt(pending.temp) }), target);
+    // Another tap may have taken over while this one was on its way.
+    if (pendingTemps.get(id) === pending) pendingTemps.delete(id);
     render();
   }, 700);
 }
@@ -359,7 +366,7 @@ function render() {
   const accent = u.power ? modeColor(u.mode) : 'var(--off)';
   document.documentElement.style.setProperty('--accent', accent);
   const off = !u.online || busy;
-  const temp = pendingTemp ?? u.presetTemp;
+  const temp = pendingTemps.get(u.airconId)?.temp ?? u.presetTemp;
   // Only temperatures the unit actually reported.
   const climate = u.online
     ? [
@@ -556,12 +563,11 @@ $('units').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-id]');
   if (!b) return;
   selected = b.dataset.id;
-  pendingTemp = null;
   try { localStorage.setItem('airlan.selected', selected); } catch {}
   render();
 });
 
 await loadMessages();
 refresh();
-setInterval(() => { if (!document.hidden && pendingTemp == null) refresh(); }, 10000);
+setInterval(() => { if (!document.hidden && !pendingTemps.size) refresh(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

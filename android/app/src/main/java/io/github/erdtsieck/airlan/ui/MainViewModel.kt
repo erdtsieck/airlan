@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.erdtsieck.airlan.R
 import io.github.erdtsieck.airlan.data.LocalNetworkNotAllowedException
 import io.github.erdtsieck.airlan.data.NoUnitAtAddressException
+import io.github.erdtsieck.airlan.data.Repository
 import io.github.erdtsieck.airlan.data.ScheduleRule
 import io.github.erdtsieck.airlan.data.StoredUnit
 import io.github.erdtsieck.airlan.discovery.Discovery
@@ -68,7 +69,8 @@ data class UiState(
     val screen: Screen = Screen.UNIT,
     val busy: Boolean = false,
     val scanning: Boolean = false,
-    val pendingTemp: Double? = null,
+    /** Per unit, the set temperature tapped but not yet taken by it. */
+    val pendingTemps: Map<String, Double> = emptyMap(),
     /** The phone's Wi-Fi and Ethernet addresses; null until first looked at. */
     val localAddresses: List<LocalAddress>? = null,
     /** The user allowed the app on the local network (always so before Android 17). */
@@ -77,6 +79,9 @@ data class UiState(
 ) {
     val selected get() = units.firstOrNull { it.stored.airconId == selectedId } ?: units.firstOrNull()
 
+    /** What the selected unit is about to be set to, if anything. */
+    val pendingTemp get() = selected?.let { pendingTemps[it.stored.airconId] }
+
     /** On Wi-Fi or Ethernet, where units can be; assumed so until looked at. */
     val onLocalNetwork get() = localAddresses?.isNotEmpty() ?: true
 
@@ -84,11 +89,11 @@ data class UiState(
     fun unnamedIndex(unit: UnitUi) = units.filter { it.stored.name == null }.indexOf(unit) + 1
 }
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
-    private val repo = app.repository
+class MainViewModel @JvmOverloads constructor(app: Application, private val repo: Repository = app.repository) : AndroidViewModel(app) {
     private val live = MutableStateFlow<Map<String, Result<AirconState>>>(emptyMap())
     private val ui = MutableStateFlow(UiState(networkAllowed = repo.networkAllowed))
-    private var tempJob: Job? = null
+    /** Per unit, waiting for the taps to stop: each unit's temperature goes out on its own. */
+    private val tempJobs = mutableMapOf<String, Job>()
 
     val state: StateFlow<UiState> = combine(repo.units, live, ui) { store, states, u ->
         u.copy(
@@ -103,7 +108,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val app get() = getApplication<Application>()
 
-    fun select(airconId: String) = ui.update { it.copy(selectedId = airconId, pendingTemp = null) }
+    fun select(airconId: String) = ui.update { it.copy(selectedId = airconId) }
 
     fun showManage(show: Boolean) = ui.update { it.copy(screen = if (show) Screen.MANAGE else Screen.UNIT, status = null) }
 
@@ -206,23 +211,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget(airconId: String) = viewModelScope.launch {
+        tempJobs.remove(airconId)?.cancel()
+        ui.update { it.copy(pendingTemps = it.pendingTemps - airconId) }
         live.update { it - airconId }
         repo.forget(airconId)
     }
 
+    /** Changes the unit shown at this moment. */
     private fun write(change: (AirconState) -> AirconState) {
-        val id = state.value.selected?.stored?.airconId ?: return
+        write(state.value.selected?.stored?.airconId ?: return, change)
+    }
+
+    private fun write(id: String, change: (AirconState) -> AirconState) =
         viewModelScope.launch {
-            ui.update { it.copy(busy = true, status = null) }
-            try {
-                val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
-                live.update { it + (id to Result.success(next)) }
-                ui.update { it.copy(status = null) }
-            } catch (e: Exception) {
-                fail(e)
-            } finally {
-                ui.update { it.copy(busy = false, pendingTemp = null) }
-            }
+        ui.update { it.copy(busy = true, status = null) }
+        try {
+            val next = repo.apply(id, onWait = { s -> ui.update { it.copy(status = Status(R.string.waiting_for_unit, s)) } }, change = change)
+            live.update { it + (id to Result.success(next)) }
+            ui.update { it.copy(status = null) }
+        } catch (e: Exception) {
+            fail(e)
+        } finally {
+            ui.update { it.copy(busy = false) }
         }
     }
 
@@ -266,13 +276,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The module wants to be addressed calmly: only send once the taps have stopped. */
     fun nudgeTemp(delta: Double) {
-        val current = state.value.pendingTemp ?: state.value.selected?.state?.presetTemp ?: return
+        // The unit is the one shown at the tap, not whichever is shown when the taps have stopped.
+        val unit = state.value.selected ?: return
+        val id = unit.stored.airconId
+        val current = state.value.pendingTemps[id] ?: unit.state?.presetTemp ?: return
         val next = (current + delta).coerceIn(TEMP_MIN, TEMP_MAX)
-        ui.update { it.copy(pendingTemp = next) }
-        tempJob?.cancel()
-        tempJob = viewModelScope.launch {
+        ui.update { it.copy(pendingTemps = it.pendingTemps + (id to next)) }
+        tempJobs[id]?.cancel()
+        tempJobs[id] = viewModelScope.launch {
             delay(700)
-            write { it.copy(presetTemp = next) }
+            write(id) { it.copy(presetTemp = next) }.join()
+            // Not reached when another tap took over meanwhile: then that one is still pending.
+            ui.update { it.copy(pendingTemps = it.pendingTemps - id) }
         }
     }
 

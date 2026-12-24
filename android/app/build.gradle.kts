@@ -59,6 +59,8 @@ android {
     }
 
     testOptions {
+        // MainViewModel's test constructs an Application and logs; android.jar only has stubs.
+        unitTests.isReturnDefaultValues = true
         unitTests.all {
             // The protocol tests share their vectors with the Node implementation.
             it.systemProperty("airlan.fixtures", rootProject.file("../test/fixtures").absolutePath)
