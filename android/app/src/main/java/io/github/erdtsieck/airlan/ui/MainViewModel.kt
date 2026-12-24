@@ -234,7 +234,7 @@ class MainViewModel @JvmOverloads constructor(app: Application, private val repo
             } finally {
                 ui.update { it.copy(busy = false) }
             }
-    }
+        }
 
     fun setPower(on: Boolean) = write { it.copy(power = on) }
 
