@@ -25,6 +25,10 @@ class RequestTrace(private val capacity: Int = 30) {
     @Volatile
     var module: Module? = null
 
+    /** The format write commands go out in; null until the unit has been read. */
+    @Volatile
+    var format: AccountFormat? = null
+
     @Synchronized
     fun add(entry: Entry) {
         if (entries.size == capacity) entries.removeFirst()

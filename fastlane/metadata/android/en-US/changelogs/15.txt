@@ -1,0 +1,1 @@
+Commands work again on units with the module firmware Smart M-Air offers since November 2026 (010/142, 033/222, 054). We have not tested this on real units with that firmware yet: please report your result on GitHub, with Share diagnostics.

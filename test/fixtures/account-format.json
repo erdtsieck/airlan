@@ -1,0 +1,32 @@
+{
+  "_comment": "Which command format a unit needs, and what each write looks like in it, after par. 2.5 (account management V2) of the WF-RAC module reference in blues-sechseck/Mitsubishi-WF-RAC-Integration. Read by the Node and the Android tests.",
+  "format": [
+    { "name": "WF-RAC before November 2026", "modelNrRaw": 1, "wireless": "010", "mcu": "131", "format": "V1" },
+    { "name": "WF-RAC 010/142", "modelNrRaw": 1, "wireless": "010", "mcu": "142", "format": "V2" },
+    { "name": "WF-RAC-HTTPS 025/200", "modelNrRaw": 1, "wireless": "025", "mcu": "200", "format": "V1" },
+    { "name": "WF-RAC-HTTPS 033/222", "modelNrRaw": 1, "wireless": "033", "mcu": "222", "format": "V2" },
+    { "name": "first MCU of the 140 range", "modelNrRaw": 0, "wireless": "010", "mcu": "140", "format": "V2" },
+    { "name": "last MCU of the 140 range", "modelNrRaw": 0, "wireless": "010", "mcu": "199", "format": "V2" },
+    { "name": "last MCU before the 220 range", "modelNrRaw": 0, "wireless": "025", "mcu": "219", "format": "V1" },
+    { "name": "first MCU of the 220 range", "modelNrRaw": 0, "wireless": "025", "mcu": "220", "format": "V2" },
+    { "name": "last MCU of the 220 range", "modelNrRaw": 0, "wireless": "025", "mcu": "299", "format": "V2" },
+    { "name": "ZT on WCBN4612L 029/999", "modelNrRaw": 3, "wireless": "029", "mcu": "999", "format": "V1" },
+    { "name": "ZT on WCBN4612L 054/999", "modelNrRaw": 3, "wireless": "054", "mcu": "999", "format": "V2" },
+    { "name": "ZT goes by the wireless version from 40", "modelNrRaw": 3, "wireless": "040", "mcu": "999", "format": "V2" },
+    { "name": "ZT below wireless 40, whatever the MCU", "modelNrRaw": 3, "wireless": "039", "mcu": "142", "format": "V1" },
+    { "name": "not a ZT on WCBN4612L: the rule misses it", "modelNrRaw": 1, "wireless": "054", "mcu": "999", "format": "V1" },
+    { "name": "no mcu in the answer", "modelNrRaw": 1, "wireless": "010", "mcu": null, "format": "V1" },
+    { "name": "no versions at all", "modelNrRaw": 3, "wireless": null, "mcu": null, "format": "V1" }
+  ],
+  "writes": {
+    "airconId": "fa4e00000001",
+    "V1": {
+      "setAirconStat": { "apiVer": "1.0", "operatorId": "own", "accountId": null, "opemode": null },
+      "updateAccountInfo": { "apiVer": "1.0", "operatorId": "own", "accountId": "own", "opemode": null }
+    },
+    "V2": {
+      "setAirconStat": { "apiVer": "2.0", "operatorId": "fa4e00000001", "accountId": null, "opemode": 0 },
+      "updateAccountInfo": { "apiVer": "2.0", "operatorId": "fa4e00000001", "accountId": "fa4e00000001", "opemode": null }
+    }
+  }
+}
