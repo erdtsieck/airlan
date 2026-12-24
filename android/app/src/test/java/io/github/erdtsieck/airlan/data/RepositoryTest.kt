@@ -102,6 +102,20 @@ class RepositoryTest {
             return java.util.Base64.getEncoder().encodeToString(bytes)
         }
 
+        /** Module versions as getAirconStat reports them, and whether it has account management V2. */
+        @Volatile var wireless = "010"
+        @Volatile var mcu = "131"
+        @Volatile var v2 = false
+        val requests: MutableList<JSONObject> = Collections.synchronizedList(mutableListOf())
+        fun sent(command: String) = requests.toList().filter { it.getString("command") == command }
+
+        /** The module is updated to account management V2, as [firmWireless]/[firmMcu]. */
+        fun update(firmWireless: String = "010", firmMcu: String = "142") {
+            wireless = firmWireless
+            mcu = firmMcu
+            v2 = true
+        }
+
         /** The real module does not unescape "\/" and refuses the garbled frame; see JsonWriter. */
         @Volatile var sawEscapedSlash = false
         private val server = ServerSocket().apply {
@@ -124,13 +138,18 @@ class RepositoryTest {
                         val payload = JSONObject(raw)
                         val command = payload.getString("command")
                         commands += command
+                        requests += payload
                         clock = payload.getLong("timestamp")
                         val operator = payload.getString("operatorId")
                         val device = payload.getString("deviceId")
                         val request = payload.optJSONObject("contents")
                         val contents = JSONObject().put("airconId", airconId)
                         answers = emptyList()
-                        val result = when (command) {
+                        // V2 refuses a write in the old format before it looks at anything else.
+                        val oldFormat = v2 && command in listOf("setAirconStat", "updateAccountInfo", "deleteAccountInfo") &&
+                            (payload.getString("apiVer") != "2.0" || operator != airconId)
+                        val lockS = if (v2) 1 else 60
+                        val result = if (oldFormat) 20 else when (command) {
                             "updateAccountInfo" -> {
                                 val id = request!!.getString("accountId")
                                 if (id in accounts || accounts.size < 4) { accounts += id; 0 } else 1
@@ -145,7 +164,7 @@ class RepositoryTest {
                                         11
                                     } else {
                                         lockWriter = device
-                                        lockExpires = clock + 60
+                                        lockExpires = clock + lockS
                                         val write = segments.firstOrNull { it.code == Silent.WRITE }
                                         if (write != null) {
                                             silent = write.op1 == 1
@@ -160,7 +179,7 @@ class RepositoryTest {
                                     lastWriter = operator
                                     state = Codec.decode(request!!.getString("airconStat"))
                                     lockWriter = device
-                                    lockExpires = clock + 60
+                                    lockExpires = clock + lockS
                                     0
                                 }
                             }
@@ -168,6 +187,7 @@ class RepositoryTest {
                         }
                         if (command == "getAirconStat" || command == "setAirconStat") {
                             contents.put("airconStat", frame(state, answers)).put("expires", lockExpires).put("numOfAccount", accounts.size)
+                                .put("wireless", JSONObject().put("firmVer", wireless)).put("mcu", JSONObject().put("firmVer", mcu))
                         }
                         val body = JSONObject().put("result", result).put("contents", contents).toString()
                         it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n$body".toByteArray())
@@ -212,6 +232,10 @@ class RepositoryTest {
         announced = { announceCalls++; announced },
         sleep = { ms -> slept += ms; clock += ms },
     )
+
+    private fun cleanUpStore() {
+        File(dir, "state.json").delete()
+    }
 
     @After
     fun cleanUp() {
@@ -273,6 +297,114 @@ class RepositoryTest {
         assertEquals(22.5, unit.state.presetTemp, 0.0)
         assertEquals(Codec.decode(liveFrame).windLR, unit.state.windLR)
         assertFalse("request bodies must not escape slashes", unit.sawEscapedSlash)
+    }
+
+    private fun JSONObject.shape(own: String) = listOf(
+        getString("apiVer"),
+        getString("operatorId").let { if (it == own) "own" else it },
+        optJSONObject("contents")?.optString("accountId").orEmpty().let { if (it == own) "own" else it },
+        if (has("opemode")) getInt("opemode").toString() else "",
+    )
+
+    @Test
+    fun `writes look as the shared vectors say, in V1 and V2`() = runBlocking {
+        val vectors = JSONObject(File(fixtures, "account-format.json").readText()).getJSONObject("writes")
+        val airconId = vectors.getString("airconId")
+        for (format in listOf("V1", "V2")) {
+            val module = FakeUnit(Codec.decode(liveFrame), airconId)
+            if (format == "V2") module.update()
+            val repo = repository(module.port)
+            repo.add("127.0.0.1")
+            repo.apply(airconId) { it.copy(power = true) }
+            assertTrue(module.state.power)
+            val expected = vectors.getJSONObject(format)
+            for (command in expected.keys()) {
+                val e = expected.getJSONObject(command)
+                val sent = module.sent(command).single() // Once: the right format at the first try.
+                assertEquals(
+                    "$format $command",
+                    listOf("apiVer", "operatorId", "accountId", "opemode").map { if (e.isNull(it)) "" else e.get(it).toString() },
+                    sent.shape(AIRLAN_OPERATOR_ID),
+                )
+            }
+            assertTrue(module.sent("getAirconStat").all { it.getString("apiVer") == "1.0" && it.getString("operatorId") == AIRLAN_OPERATOR_ID })
+            val report = repo.diagnostics(airconId, "1.0.3", "16", null)
+            assertTrue(report, "Command format: $format" in report)
+            module.close()
+            cleanUpStore()
+        }
+    }
+
+    @Test
+    fun `a unit updated while the app runs is written to in V2 from the next write on`() = runBlocking {
+        val repo = repository()
+        repo.add("127.0.0.1")
+        repo.apply(ID) { it.copy(power = true) }
+        unit.update("033", "222")
+        unit.lockWriter = null
+        repo.apply(ID) { it.copy(presetTemp = 24.0) }
+        assertEquals(24.0, unit.state.presetTemp, 0.0)
+        assertEquals(listOf("1.0", "2.0"), unit.sent("setAirconStat").map { it.getString("apiVer") })
+        assertTrue(ID in unit.accounts)
+    }
+
+    @Test
+    fun `silent operation works on a V2 unit`() = runBlocking {
+        unit.update()
+        val repo = repository()
+        repo.add("127.0.0.1")
+        assertTrue(repo.setSilent(ID, true))
+        assertTrue(unit.silent)
+        assertTrue(unit.sent("setAirconStat").all { it.getString("apiVer") == "2.0" && it.getInt("opemode") == 0 })
+    }
+
+    @Test
+    fun `result 20 on registering tries the other format, for a unit the rule misses`() = runBlocking {
+        unit.v2 = true // A WCBN4612L that is not a ZT: MCU 999 reads as V1.
+        unit.wireless = "054"
+        unit.mcu = "999"
+        val repo = repository()
+        repo.add("127.0.0.1")
+        repo.apply(ID) { it.copy(power = true) }
+        repo.apply(ID) { it.copy(presetTemp = 23.0) }
+        assertTrue(unit.state.power)
+        assertEquals(listOf("1.0", "2.0"), unit.sent("updateAccountInfo").map { it.getString("apiVer") })
+        assertEquals(listOf("2.0", "2.0"), unit.sent("setAirconStat").map { it.getString("apiVer") })
+    }
+
+    @Test
+    fun `a full V1 unit updated to V2 goes from the cloud operator back to a registered account`() = runBlocking {
+        unit.accounts += listOf("other-1", "other-2", "other-3", "other-4")
+        val repo = repository()
+        repo.add("127.0.0.1")
+        repo.apply(ID) { it.copy(power = true) }
+        assertEquals(Writer.CLOUD, repo.stored().writer)
+
+        unit.update()
+        unit.accounts.clear()
+        unit.lockWriter = null
+        repo.apply(ID) { it.copy(power = false) }
+
+        assertFalse(unit.state.power)
+        assertEquals(Writer.AIRLAN, repo.stored().writer)
+        assertEquals(ID, unit.lastWriter)
+    }
+
+    @Test
+    fun `migrating on a V2 unit deletes nothing`() = runBlocking {
+        for ((wireless, mcu) in listOf("010" to "142", "054" to "999")) {
+            legacyInstall()
+            unit.update(wireless, mcu)
+            val repo = repository()
+            repo.migrateAccounts()
+            // 054/999 reads as V1 here, so the old delete is tried, refused (20), and left at that.
+            assertTrue(unit.sent("deleteAccountInfo").all { it.getString("apiVer") == "1.0" })
+            if (mcu == "142") assertTrue(unit.sent("deleteAccountInfo").isEmpty())
+            assertTrue("legacy-op" in unit.accounts)
+            assertTrue(ID in unit.accounts)
+            assertTrue(repo.stored().accountMigrated)
+            unit.requests.clear()
+        }
     }
 
     @Test

@@ -22,6 +22,9 @@ const val WFRAC_PORT = 51443
  * unit that is out of reach, slow or busy keeps it. Trying the other scheme then would send
  * a TLS handshake to a plain-HTTP module (or the reverse), which occupies the module's one
  * connection for nothing and doubles the time each failed request takes.
+ *
+ * Which [AccountFormat] the write commands take follows from the firmware each getAirconStat
+ * reports, so a unit that is updated while the app runs is noticed at the next read.
  */
 class WfRacClient(
     val host: String,
@@ -44,7 +47,32 @@ class WfRacClient(
     /** The `expires` our own last write set, per unit: a lock we hold does not keep us out. */
     private val ownLockUntil = ConcurrentHashMap<String, Long>()
 
+    /** What decides a unit's command format. */
+    private data class Firmware(val modelNrRaw: Int, val wireless: String?, val mcu: String?)
+
+    /**
+     * What the last read told about a unit. [proven] is the format the unit took a
+     * registration in after refusing the one [AccountFormat.of] gives; it holds for as long as
+     * the firmware stays the same.
+     */
+    private data class Module(val firmware: Firmware, val remoteList: List<String>, val proven: AccountFormat? = null) {
+        val format get() = proven ?: AccountFormat.of(firmware.modelNrRaw, firmware.wireless, firmware.mcu)
+    }
+
+    private val modules = ConcurrentHashMap<String, Module>()
+
     private fun nowS() = now() / 1000
+
+    private suspend fun module(airconId: String): Module = modules[airconId] ?: run {
+        getStatus(airconId)
+        modules.getValue(airconId)
+    }
+
+    private fun remember(airconId: String, module: Module) {
+        val before = modules.put(airconId, module)
+        trace.format = module.format
+        if (before != null && before.format != module.format) trace.note("commands now go out as ${module.format}")
+    }
 
     private fun send(scheme: Scheme, command: String, payload: String): JSONObject {
         val response = post(scheme, host, port, "/beaver/command/$command", payload, connectTimeoutMs, readTimeoutMs, certificatePin)
@@ -85,12 +113,23 @@ class WfRacClient(
         throw lastError!!
     }
 
-    suspend fun request(command: String, contents: Map<String, Any>?, asOperator: String = operatorId): JSONObject {
+    suspend fun request(
+        command: String,
+        contents: Map<String, Any>?,
+        asOperator: String = operatorId,
+        format: AccountFormat = AccountFormat.V1,
+    ): JSONObject {
         val queued = System.currentTimeMillis()
-        return mutex.withLock { requestLocked(command, contents, asOperator, queued) }
+        return mutex.withLock { requestLocked(command, contents, asOperator, format, queued) }
     }
 
-    private suspend fun requestLocked(command: String, contents: Map<String, Any>?, asOperator: String, queued: Long): JSONObject {
+    private suspend fun requestLocked(
+        command: String,
+        contents: Map<String, Any>?,
+        asOperator: String,
+        format: AccountFormat,
+        queued: Long,
+    ): JSONObject {
         val wait = lastRequestAt + minIntervalMs - System.currentTimeMillis()
         if (wait > 0) delay(wait)
         val started = System.currentTimeMillis()
@@ -98,13 +137,15 @@ class WfRacClient(
         var error: String? = null
         return try {
             val payload = buildMap {
-                put("apiVer", "1.0")
+                put("apiVer", format.apiVer)
                 put("command", command)
                 put("deviceId", deviceId)
                 put("operatorId", asOperator)
                 // The module has no clock of its own and takes this as the time.
                 put("timestamp", nowS())
                 if (contents != null) put("contents", contents)
+                // 0: from the local network, 1: through the cloud.
+                if (format == AccountFormat.V2 && command == "setAirconStat") put("opemode", 0)
             }
             val body = withContext(Dispatchers.IO) { sendDiscovering(command, JsonWriter.write(payload)) }
             val code = body.optInt("result", -1)
@@ -133,16 +174,23 @@ class WfRacClient(
 
     override suspend fun getStatus(airconId: String): UnitStatus {
         val contents = request("getAirconStat", mapOf("airconId" to airconId))
-        trace.module = RequestTrace.Module(
+        val state = Codec.decode(contents.getString("airconStat"))
+        val accounts = if (contents.has("numOfAccount")) contents.optInt("numOfAccount") else null
+        val module = RequestTrace.Module(
             firmType = contents.optString("firmType").ifEmpty { null },
             wireless = contents.optJSONObject("wireless")?.optString("firmVer")?.ifEmpty { null },
             mcu = contents.optJSONObject("mcu")?.optString("firmVer")?.ifEmpty { null },
-            accounts = if (contents.has("numOfAccount")) contents.optInt("numOfAccount") else null,
+            accounts = accounts,
         )
+        trace.module = module
+        val firmware = Firmware(state.modelNrRaw, module.wireless, module.mcu)
+        val remoteList = contents.optJSONArray("remoteList")?.let { list -> (0 until list.length()).map { list.optString(it) } }.orEmpty()
+        remember(airconId, Module(firmware, remoteList, modules[airconId]?.takeIf { it.firmware == firmware }?.proven))
         return UnitStatus(
-            Codec.decode(contents.getString("airconStat")),
+            state,
             lockedForS = lockedForS(airconId, contents),
-            accounts = if (contents.has("numOfAccount")) contents.optInt("numOfAccount") else null,
+            accounts = accounts,
+            format = modules.getValue(airconId).format,
         )
     }
 
@@ -164,25 +212,66 @@ class WfRacClient(
         Writer.CLOUD -> CLOUD_OPERATOR_ID
     }
 
-    override suspend fun setStat(airconId: String, state: AirconState, writer: Writer): AirconState {
-        val contents = request("setAirconStat", mapOf("airconId" to airconId, "airconStat" to Codec.encode(state)), operatorFor(writer))
-        ownLockUntil[airconId] = nowS() + WRITE_LOCK_S
-        return Codec.decode(contents.getString("airconStat"))
+    /** A write command in the unit's format. Under V2 the unit's MAC is the account, whoever [writer] is. */
+    private suspend fun write(airconId: String, frame: String, writer: Writer): JSONObject {
+        val format = module(airconId).format
+        val contents = request(
+            "setAirconStat",
+            mapOf("airconId" to airconId, "airconStat" to frame),
+            asOperator = if (format == AccountFormat.V2) airconId else operatorFor(writer),
+            format = format,
+        )
+        ownLockUntil[airconId] = nowS() + format.writeLockS
+        return contents
     }
 
-    override suspend fun exchange(airconId: String, power: Boolean, coolHotJudge: Boolean, segments: List<Segment>, writer: Writer): List<Segment> {
-        val frame = Codec.encodeSegments(power, coolHotJudge, segments)
-        val contents = request("setAirconStat", mapOf("airconId" to airconId, "airconStat" to frame), operatorFor(writer))
-        ownLockUntil[airconId] = nowS() + WRITE_LOCK_S
-        return Codec.segments(contents.getString("airconStat"))
+    override suspend fun setStat(airconId: String, state: AirconState, writer: Writer): AirconState =
+        Codec.decode(write(airconId, Codec.encode(state), writer).getString("airconStat"))
+
+    override suspend fun exchange(airconId: String, power: Boolean, coolHotJudge: Boolean, segments: List<Segment>, writer: Writer): List<Segment> =
+        Codec.segments(write(airconId, Codec.encodeSegments(power, coolHotJudge, segments), writer).getString("airconStat"))
+
+    /**
+     * Registers in the format the firmware calls for. Result 20 means the unit wants the other
+     * one (a unit the rule misses): that is tried once, and kept when it works. Other refusals
+     * say nothing about the format.
+     */
+    override suspend fun registerAccount(airconId: String, timezone: String): AccountFormat {
+        val format = module(airconId).format
+        return try {
+            register(airconId, timezone, format)
+            format
+        } catch (e: WfRacException) {
+            if (e.result != RESULT_WRONG_FORMAT) throw e
+            register(airconId, timezone, format.other)
+            remember(airconId, module(airconId).copy(proven = format.other))
+            format.other
+        }
+    }
+
+    private suspend fun register(airconId: String, timezone: String, format: AccountFormat) {
+        when (format) {
+            AccountFormat.V1 -> registerOwn(airconId, timezone)
+            AccountFormat.V2 -> {
+                // Registering again overwrites the entry every client shares. It is listed only
+                // when its owner switched remote access on, which ours (remote 0) would switch off.
+                if (module(airconId).remoteList.any { it.equals(airconId, ignoreCase = true) }) return
+                request(
+                    "updateAccountInfo",
+                    mapOf("accountId" to airconId, "airconId" to airconId, "remote" to 0, "timezone" to timezone),
+                    asOperator = airconId,
+                    format = format,
+                )
+            }
+        }
     }
 
     /** A full account table is told apart from other refusals by the unit's account count. */
-    override suspend fun registerAccount(airconId: String, timezone: String) {
+    private suspend fun registerOwn(airconId: String, timezone: String) {
         try {
             request("updateAccountInfo", mapOf("accountId" to operatorId, "airconId" to airconId, "remote" to 0, "timezone" to timezone))
         } catch (e: WfRacException) {
-            if (e.code != WfRacException.UNIT_REFUSED) throw e
+            if (e.code != WfRacException.UNIT_REFUSED || e.result == RESULT_WRONG_FORMAT) throw e
             val accounts = runCatching { getStatus(airconId).accounts }.getOrNull()
             if (accounts == null || accounts >= ACCOUNT_SLOTS) {
                 throw WfRacException(
@@ -198,16 +287,21 @@ class WfRacClient(
     /**
      * Frees the old account first, sending that request as the old account, which makes room on
      * a full unit; then registers the shared one. The unit answers result 1 for an account it
-     * does not hold: that slot is free already.
+     * does not hold: that slot is free already. A V2 unit is never asked to delete anything.
      */
-    override suspend fun migrateAccount(airconId: String, legacyOperatorId: String, timezone: String) {
-        if (legacyOperatorId != operatorId) {
+    override suspend fun migrateAccount(airconId: String, legacyOperatorId: String, timezone: String): AccountFormat {
+        if (module(airconId).format == AccountFormat.V1 && legacyOperatorId != operatorId) {
             try {
                 request("deleteAccountInfo", mapOf("accountId" to legacyOperatorId, "airconId" to airconId), asOperator = legacyOperatorId)
             } catch (e: WfRacException) {
-                if (!(e.code == WfRacException.UNIT_REFUSED && e.result == 1)) throw e
+                if (!(e.code == WfRacException.UNIT_REFUSED && (e.result == 1 || e.result == RESULT_WRONG_FORMAT))) throw e
             }
         }
-        registerAccount(airconId, timezone)
+        return registerAccount(airconId, timezone)
+    }
+
+    private companion object {
+        /** What firmware with account management V2 answers to a command in the V1 format. */
+        const val RESULT_WRONG_FORMAT = 20
     }
 }

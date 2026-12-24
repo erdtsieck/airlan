@@ -27,6 +27,7 @@ export function report({ version, platform, unit, state, trace, now = Date.now()
     '',
     `Unit: ...${unit.airconId.slice(-4)} at ${maskAddresses(unit.host)}, transport ${unit.scheme ?? 'unknown'}`,
     `Module: firmType ${m?.firmType ?? '?'}, wireless ${m?.wireless ?? '?'}, mcu ${m?.mcu ?? '?'}, accounts ${m?.accounts ?? '?'}`,
+    `Command format: ${trace?.format ?? '?'}`,
     `Model group: ${state?.modelNrRaw ?? unit.modelNrRaw ?? '?'}, left/right vane reported: ${!!unit.reportsVaneLR}`,
     state
       ? `State: power ${state.power ? 'on' : 'off'}, mode ${state.mode ?? 'unknown'}, set ${state.presetTemp}, fan ${state.airFlow}, ` +

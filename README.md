@@ -46,8 +46,9 @@ What is confirmed to work, and what is not:
 - **Confirmed:** Mitsubishi Heavy Industries indoor units with the WF-RAC module on the
   HTTP firmware (wireless 010, MCU 131), on the developer's own three units, and on the
   `WF-RAC-HTTPS` firmware (wireless 025, MCU 200), reported by a tester with two units.
-- **Untested:** the `WCBN4612L` firmware branch, see
-  [Supported firmware](#supported-firmware). Reports are very welcome.
+- **Untested:** the module firmware of November 2026 (010/142, 033/222, 054) and the
+  `WCBN4612L` branch altogether, see [Supported firmware](#supported-firmware). Reports are
+  very welcome.
 - **Not supported:** Mitsubishi **Electric** units (MELCloud, MAC-xxx Wi-Fi interfaces).
   They use a different system.
 
@@ -148,18 +149,26 @@ removes both. Logs go to `data/server.log`.
 
 ## Supported firmware
 
-The WF-RAC module comes in three firmware branches:
+The WF-RAC module comes in three firmware branches. Since 30 November 2026 Smart M-Air
+offers new firmware for each, which takes commands in another form ("account management
+V2"); a unit does not go back to the old one. Versions are written wireless/MCU.
 
-| Branch | Transport | Status |
-|---|---|---|
-| `WF-RAC` (e.g. wireless 010, MCU 131) | HTTP | Tested on real units |
-| `WF-RAC-HTTPS` (e.g. wireless 025, MCU 200) | HTTPS, legacy mbedTLS | Works, reported by a tester (reads and writes). Each request takes about 1.6 s |
-| `WCBN4612L` | HTTPS, legacy mbedTLS | Implemented, **not yet tested on real units** |
+| Branch | Transport | Firmware before | Firmware of November 2026 |
+|---|---|---|---|
+| `WF-RAC` | HTTP | 010/131: tested on real units | 010/142: **not tested on real units** |
+| `WF-RAC-HTTPS` | HTTPS, legacy mbedTLS. Each request takes about 1.6 s | 025/200: works, reported by a tester (reads and writes) | 033/222: **not tested on real units** |
+| `WCBN4612L` | HTTPS, legacy mbedTLS | 029/999: implemented, not tested on real units | 054/999: **not tested on real units** |
 
-AirLAN detects the transport per unit. If you have a `WCBN4612L` unit, please open an issue
-with your result. *Share diagnostics* on the app's *Manage units* screen gives the firmware
-branch, versions and transport in one report (the server has
-`GET /api/units/:id/diagnostics`).
+The new firmware is supported from AirLAN 1.0.3, after the
+[WF-RAC module reference](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/blob/main/docs/wf-rac-module-reference.md)
+and a simulated unit, not yet on a real one. AirLAN picks the form from the versions a unit
+reports, and notices an update while it runs. Earlier versions of AirLAN can still read an
+updated unit, but every command is refused.
+
+AirLAN detects the transport per unit. If you have a unit on any of the untested versions,
+please open an issue with your result. *Share diagnostics* on the app's *Manage units* screen
+gives the firmware branch, versions, transport and command format in one report (the server
+has `GET /api/units/:id/diagnostics`).
 
 ## How it works
 
@@ -206,7 +215,7 @@ Errors come back as `{ "error": { "code", "message" } }` with `code` one of
 - **Home network only.** The units are reachable on the local network only, and so is
   AirLAN. Anyone on that network can control the units. That is also true of the module
   itself, which has no authentication.
-- **Account slots.** A unit holds at most four accounts (apps or phones paired with it) and
+- **Account slots** (firmware before November 2026; see below for newer). A unit holds at most four accounts (apps or phones paired with it) and
   refuses new ones when they are taken; it never pushes one out. Writing needs an account,
   reading does not. All AirLAN clients, every phone and the server, register the same
   account, `98c7ec9c-1dac-4e5f-8d16-a145f58a38db`, so AirLAN takes one slot however many
@@ -220,11 +229,19 @@ Errors come back as `{ "error": { "code", "message" } }` with `code` one of
   documented, so a firmware update may close it, and then AirLAN says the unit is full
   (`no_account_slot`). Each start the app tries to register again, and goes back to its own
   account once a slot is free. Remove the unit from an app you no longer use to make room.
+- **One shared account (firmware of November 2026).** Every client of such a unit, Smart
+  M-Air included, writes as the same account: the unit's own MAC address. So there are no
+  slots to run out of, and AirLAN does not use its own id or `aws` on these units. AirLAN
+  never deletes this account, as that would take it from every other app too, and leaves it
+  alone when it already has remote access switched on. The MAC is no secret, so this guards
+  nothing either. The other way round it does apply: removing the unit in Smart M-Air removes
+  the account, and AirLAN registers it again at the next command.
 - **Write lock.** After a write, the writer holds an exclusive 60-second write lock. If
   someone just used Smart M-Air or a voice assistant, AirLAN may be refused briefly
   briefly. AirLAN reads when the lock lapses (`expires` in the unit's status): a lock that
   lapses within 20 seconds is waited out, otherwise the app says how long it still runs
-  (`unit_busy`). A timer waits it out by itself.
+  (`unit_busy`). A timer waits it out by itself. The firmware of November 2026 reports a lock
+  of one second; whether it still keeps others out for longer is not known.
 - **Hourly dropouts.** The module drops off Wi-Fi about once an hour, a reset commanded by the
   air conditioner itself. Usually it is back within a minute, but sometimes it does not
   accept connections again until the next hour; roaming between access points or bands can
@@ -277,6 +294,8 @@ Android tests in `android/app/src/test` use the same fixtures.
 No air conditioner at hand? `node tools/fake-unit.mjs` runs a stand-in that answers like
 an HTTP-firmware unit, keeps its state and logs every change. It also refuses what the real
 module refuses: writes from unregistered operators and request bodies with `\/` escapes.
+With `--firmware 010/142`, `033/222` or `054/999` it behaves like the firmware of November
+2026 and refuses commands in the old form.
 
 ## Disclaimer
 

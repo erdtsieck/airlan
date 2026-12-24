@@ -166,6 +166,32 @@ export const WRITE_LOCK_S = 60;
  */
 export const AIRLAN_OPERATOR_ID = '98c7ec9c-1dac-4e5f-8d16-a145f58a38db';
 
+/**
+ * How a unit wants its write commands. Reading is the same on all firmware.
+ *
+ * V2 ("account management V2", module firmware from November 2026) sends setAirconStat,
+ * updateAccountInfo and deleteAccountInfo with apiVer "2.0" and the unit's own MAC, which is
+ * its airconId, as the account. Every client of the unit, Smart M-Air included, shares that
+ * one account, so it is never deleted and there are no slots to run out of. Firmware from
+ * then on refuses the V1 form. See par. 2.5 of the WF-RAC module reference in
+ * blues-sechseck/Mitsubishi-WF-RAC-Integration.
+ */
+export const AccountFormat = Object.freeze({ V1: 'V1', V2: 'V2' });
+const API_VERSION = { V1: '1.0', V2: '2.0' };
+/** How long a unit reports its write lock after a write. */
+const LOCK_S = { V1: WRITE_LOCK_S, V2: 1 };
+/** What firmware with account management V2 answers to a command in the V1 format. */
+const RESULT_WRONG_FORMAT = 20;
+/** The model group the official app treats as ZT, which it judges by the wireless version. */
+const ZT = 3;
+
+/** The rule the official app applies to the versions getAirconStat reports ("010", "142"). */
+export function accountFormat({ modelNrRaw, wireless, mcu }) {
+  const n = (version) => Number.parseInt(version ?? '', 10);
+  const v2 = modelNrRaw === ZT ? n(wireless) >= 40 : (n(mcu) >= 140 && n(mcu) <= 199) || (n(mcu) >= 220 && n(mcu) <= 299);
+  return v2 ? AccountFormat.V2 : AccountFormat.V1;
+}
+
 const nowS = () => Math.round(Date.now() / 1000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -259,6 +285,8 @@ export class RequestTrace {
   #entries = [];
   /** What getAirconStat tells about the module: firmType, wireless and MCU version, account count. */
   module = null;
+  /** The AccountFormat write commands go out in; null until the unit has been read. */
+  format = null;
 
   constructor(capacity = 30) {
     this.capacity = capacity;
@@ -306,11 +334,19 @@ function describe(e) {
  * protocol; a unit that is out of reach, slow or busy keeps it. Trying the other scheme then
  * would send a TLS handshake to a plain-HTTP module (or the reverse), which occupies the
  * module's one connection for nothing and doubles the time each failed request takes.
+ *
+ * Which AccountFormat the write commands take follows from the firmware each getAirconStat
+ * reports, so a unit that is updated while the server runs is noticed at the next read.
  */
 export class WfRacClient {
   #queue = Promise.resolve();
   #lastRequestAt = 0;
-  #registered = new Set();
+  #registered = new Map(); // airconId -> the format our account was registered in
+  /**
+   * airconId -> what the last read told: `firmware`, `remoteList`, and `proven`, the format
+   * the unit took a registration in after refusing the one accountFormat() gives.
+   */
+  #modules = new Map();
   #ownLockUntil = new Map(); // airconId -> the `expires` our own last write set
 
   /**
@@ -356,7 +392,7 @@ export class WfRacClient {
     throw lastError;
   }
 
-  request(command, contents, { operatorId = this.operatorId } = {}) {
+  request(command, contents, { operatorId = this.operatorId, format = AccountFormat.V1 } = {}) {
     const queued = Date.now();
     const run = async () => {
       const wait = this.#lastRequestAt + this.minIntervalMs - Date.now();
@@ -366,12 +402,14 @@ export class WfRacClient {
       let error = null;
       try {
         const body = await this.#send(command, {
-          apiVer: '1.0',
+          apiVer: API_VERSION[format],
           command,
           deviceId: this.deviceId,
           operatorId,
           timestamp: Math.round(Date.now() / 1000),
           ...(contents ? { contents } : {}),
+          // 0: from the local network, 1: through the cloud.
+          ...(format === AccountFormat.V2 && command === 'setAirconStat' ? { opemode: 0 } : {}),
         });
         result = body.result;
         if (body.result !== 0) throw new WfRacError('unit_refused', `unit refused ${command} (result ${body.result})`, body.result);
@@ -393,10 +431,28 @@ export class WfRacClient {
     return this.request('getDeviceInfo', {});
   }
 
+  #formatOf(module) {
+    return module.proven ?? accountFormat(module.firmware);
+  }
+
+  #remember(airconId, module) {
+    const before = this.#modules.get(airconId);
+    this.#modules.set(airconId, module);
+    const format = this.#formatOf(module);
+    this.trace.format = format;
+    if (before && this.#formatOf(before) !== format) this.trace.note(`commands now go out as ${format}`);
+    return format;
+  }
+
+  async #module(airconId) {
+    if (!this.#modules.has(airconId)) await this.getStat(airconId);
+    return this.#modules.get(airconId);
+  }
+
   /**
    * The unit's state, plus `lockedForS`: how long another client's write lock still runs
-   * (0 when nobody else holds it), and `accounts`: occupied account slots. Reads neither
-   * take nor test the write lock.
+   * (0 when nobody else holds it), `accounts`: occupied account slots, and `format`: the
+   * AccountFormat its write commands take. Reads neither take nor test the write lock.
    */
   async getStat(airconId) {
     const contents = await this.request('getAirconStat', { airconId });
@@ -406,7 +462,12 @@ export class WfRacClient {
       mcu: contents.mcu?.firmVer ?? null,
       accounts: contents.numOfAccount ?? null,
     };
-    return { contents, state: decode(contents.airconStat), lockedForS: this.#lockedForS(airconId, contents), accounts: contents.numOfAccount ?? null };
+    const state = decode(contents.airconStat);
+    const firmware = { modelNrRaw: state.modelNrRaw, wireless: this.trace.module.wireless, mcu: this.trace.module.mcu };
+    const before = this.#modules.get(airconId);
+    const unchanged = before && JSON.stringify(before.firmware) === JSON.stringify(firmware);
+    const format = this.#remember(airconId, { firmware, remoteList: contents.remoteList ?? [], proven: unchanged ? before.proven : undefined });
+    return { contents, state, lockedForS: this.#lockedForS(airconId, contents), accounts: contents.numOfAccount ?? null, format };
   }
 
   /**
@@ -422,40 +483,72 @@ export class WfRacClient {
   }
 
   async setStat(airconId, state) {
-    const contents = await this.request('setAirconStat', { airconId, airconStat: encode(state) });
-    this.#ownLockUntil.set(airconId, nowS() + WRITE_LOCK_S);
+    const format = this.#formatOf(await this.#module(airconId));
+    const contents = await this.request(
+      'setAirconStat',
+      { airconId, airconStat: encode(state) },
+      { operatorId: format === AccountFormat.V2 ? airconId : this.operatorId, format },
+    );
+    this.#ownLockUntil.set(airconId, nowS() + LOCK_S[format]);
     return decode(contents.airconStat);
   }
 
   /**
    * Writes require a registered account (4 slots per unit). Re-registering the same id is
    * idempotent. A full table refuses a new account; that is told apart from other refusals
-   * by the unit's account count.
+   * by the unit's account count. Under V2 there is one shared account and no such thing.
+   *
+   * Registers in the format the firmware calls for. Result 20 means the unit wants the other
+   * one (a unit the rule misses): that is tried once, and kept when it works. Other refusals
+   * say nothing about the format. Returns the format registered in.
    */
   async registerAccount(airconId, timezone) {
+    let format = this.#formatOf(await this.#module(airconId));
+    try {
+      await this.#register(airconId, timezone, format);
+    } catch (e) {
+      if (e.result !== RESULT_WRONG_FORMAT) throw e;
+      format = format === AccountFormat.V1 ? AccountFormat.V2 : AccountFormat.V1;
+      await this.#register(airconId, timezone, format);
+      this.#remember(airconId, { ...this.#modules.get(airconId), proven: format });
+    }
+    this.#registered.set(airconId, format);
+    return format;
+  }
+
+  async #register(airconId, timezone, format) {
+    if (format === AccountFormat.V2) {
+      // Registering again overwrites the entry every client shares. It is listed only when
+      // its owner switched remote access on, which ours (remote 0) would switch off.
+      const listed = this.#modules.get(airconId).remoteList.some((id) => String(id).toLowerCase() === airconId.toLowerCase());
+      if (listed) return;
+      await this.request('updateAccountInfo', { accountId: airconId, airconId, remote: 0, timezone }, { operatorId: airconId, format });
+      return;
+    }
     try {
       await this.request('updateAccountInfo', { accountId: this.operatorId, airconId, remote: 0, timezone });
     } catch (e) {
-      if (e.code !== 'unit_refused') throw e;
+      if (e.code !== 'unit_refused' || e.result === RESULT_WRONG_FORMAT) throw e;
       const { accounts } = await this.getStat(airconId).catch(() => ({ accounts: null }));
       if (accounts == null || accounts >= ACCOUNT_SLOTS) {
         throw new WfRacError('no_account_slot', `unit ${airconId} has no free account slot (${accounts ?? '?'} of ${ACCOUNT_SLOTS} taken)`, e.result);
       }
       throw e;
     }
-    this.#registered.add(airconId);
   }
 
   /**
    * Frees the slot of account `accountId` on the unit, sending the request as that account.
-   * A unit answers result 1 for an account it does not hold: the slot is free already.
+   * A unit answers result 1 for an account it does not hold: the slot is free already. A V2
+   * unit is never asked to delete anything: its one account is every app's.
    */
   async deleteAccount(airconId, accountId) {
+    if (this.#formatOf(await this.#module(airconId)) === AccountFormat.V2) return;
     if (accountId === this.operatorId) this.#registered.delete(airconId);
     try {
       await this.request('deleteAccountInfo', { accountId, airconId }, { operatorId: accountId });
     } catch (e) {
-      if (!(e.code === 'unit_refused' && e.result === 1)) throw e;
+      if (!(e.code === 'unit_refused' && (e.result === 1 || e.result === RESULT_WRONG_FORMAT))) throw e;
     }
   }
 
@@ -480,7 +573,9 @@ export class WfRacClient {
   async change(airconId, change, { timezone, waitUpToS = 20, onWait } = {}) {
     if (!this.#registered.has(airconId)) await this.registerAccount(airconId, timezone);
     const attempt = async () => {
-      const { state } = await this.getStat(airconId);
+      const { state, format } = await this.getStat(airconId);
+      // An update while we were running changes the format, and with it the account.
+      if (this.#registered.get(airconId) !== format) await this.registerAccount(airconId, timezone);
       const next = { ...state, ...change };
       const echoed = await this.setStat(airconId, next);
       return { ...next, indoorTemp: echoed.indoorTemp ?? state.indoorTemp, outdoorTemp: echoed.outdoorTemp ?? state.outdoorTemp };

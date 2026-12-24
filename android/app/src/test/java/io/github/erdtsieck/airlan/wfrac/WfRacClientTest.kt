@@ -290,6 +290,20 @@ class WfRacClientTest {
     }
 }
 
+class AccountFormatTest {
+    private val fixtures = File(System.getProperty("airlan.fixtures") ?: error("airlan.fixtures not set"))
+
+    @Test
+    fun `picks the format the module reference gives for each firmware`() {
+        val cases = JSONObject(File(fixtures, "account-format.json").readText()).getJSONArray("format")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            fun version(key: String) = if (c.isNull(key)) null else c.getString(key)
+            assertEquals(c.getString("name"), c.getString("format"), AccountFormat.of(c.getInt("modelNrRaw"), version("wireless"), version("mcu")).name)
+        }
+    }
+}
+
 class JsonWriterTest {
     @Test
     fun `slashes in base64 are written as is, only what JSON requires is escaped`() {

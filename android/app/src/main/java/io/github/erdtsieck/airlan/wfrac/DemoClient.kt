@@ -51,7 +51,10 @@ class DemoClient(private val now: () -> Long = System::currentTimeMillis) : Airc
         segments.filter { it.code == Silent.READ }.map { Segment(Silent.READ, 0x80, if (silent) 0x20 else 0, 0) }
     }
 
-    override suspend fun registerAccount(airconId: String, timezone: String) = mutex.withLock { registered = true }
+    override suspend fun registerAccount(airconId: String, timezone: String): AccountFormat = mutex.withLock {
+        registered = true
+        AccountFormat.V1
+    }
 
     override suspend fun migrateAccount(airconId: String, legacyOperatorId: String, timezone: String) = registerAccount(airconId, timezone)
 

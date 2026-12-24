@@ -29,9 +29,15 @@ const val CLOUD_OPERATOR_ID = "aws"
 /**
  * What a read tells about a unit besides its state: how long another client's write lock
  * still runs ([lockedForS], 0 when nobody else holds it) and how many of its account slots
- * are taken ([accounts], null when the unit does not say).
+ * are taken ([accounts], null when the unit does not say), and which command format it takes.
  */
-data class UnitStatus(val state: AirconState, val lockedForS: Int = 0, val accounts: Int? = null)
+data class UnitStatus(
+    val state: AirconState,
+    val lockedForS: Int = 0,
+    val accounts: Int? = null,
+    /** How this unit wants its write commands, going by the firmware it reported. */
+    val format: AccountFormat = AccountFormat.V1,
+)
 
 /**
  * One air conditioner, as the app reads and writes it. [WfRacClient] talks to a real module
@@ -62,13 +68,15 @@ interface AirconClient {
 
     /**
      * Writes require a registered account ([ACCOUNT_SLOTS] per unit). Re-registering the same
-     * id is idempotent. Throws [WfRacException.NO_ACCOUNT_SLOT] when the unit is full.
+     * id is idempotent. Throws [WfRacException.NO_ACCOUNT_SLOT] when the unit is full; under
+     * [AccountFormat.V2] there is one shared account and no such thing. Returns the format the
+     * account was registered in.
      */
-    suspend fun registerAccount(airconId: String, timezone: String)
+    suspend fun registerAccount(airconId: String, timezone: String): AccountFormat
 
     /**
      * Moves from the account of its own that AirLAN 0.1.1 and older registered per
      * installation ([legacyOperatorId]) to the shared [AIRLAN_OPERATOR_ID].
      */
-    suspend fun migrateAccount(airconId: String, legacyOperatorId: String, timezone: String)
+    suspend fun migrateAccount(airconId: String, legacyOperatorId: String, timezone: String): AccountFormat
 }

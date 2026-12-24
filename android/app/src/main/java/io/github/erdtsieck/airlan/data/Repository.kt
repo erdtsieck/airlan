@@ -5,6 +5,7 @@ import io.github.erdtsieck.airlan.discovery.Discovery
 import io.github.erdtsieck.airlan.discovery.LocalAddress
 import io.github.erdtsieck.airlan.discovery.contains
 import io.github.erdtsieck.airlan.discovery.hostsToScan
+import io.github.erdtsieck.airlan.wfrac.AccountFormat
 import io.github.erdtsieck.airlan.wfrac.AirconClient
 import io.github.erdtsieck.airlan.wfrac.AirconState
 import io.github.erdtsieck.airlan.wfrac.DemoClient
@@ -78,7 +79,8 @@ class Repository(
 
     /** Per unit, kept across clients (a unit that moved gets a new one) for [diagnostics]. */
     private val traces = ConcurrentHashMap<String, RequestTrace>()
-    private val registered = ConcurrentHashMap.newKeySet<String>()
+    /** The units registered with since the app started, and the format each was registered in. */
+    private val registered = ConcurrentHashMap<String, AccountFormat>()
     private val scanMutex = Mutex()
     private val migrateMutex = Mutex()
     private val firing = ConcurrentHashMap<String, Mutex>()
@@ -179,10 +181,11 @@ class Repository(
     private suspend fun register(airconId: String) = migrateMutex.withLock {
         val legacy = store.state.value.legacyOperatorId
         val unit = require(airconId)
+        var format = AccountFormat.V1
         val writer = try {
-            if (legacy != null && !unit.accountMigrated && !unit.demo) {
+            format = if (legacy != null && !unit.accountMigrated && !unit.demo) {
                 withUnit(airconId) { it.migrateAccount(airconId, legacy, timezone()) }
-                store.updateUnit(airconId) { it.copy(accountMigrated = true) }
+                    .also { store.updateUnit(airconId) { it.copy(accountMigrated = true) } }
             } else {
                 withUnit(airconId) { it.registerAccount(airconId, timezone()) }
             }
@@ -198,7 +201,12 @@ class Repository(
             )
             store.updateUnit(airconId) { it.copy(writer = writer) }
         }
-        registered += airconId
+        registered[airconId] = format
+    }
+
+    /** Registers unless that was done already, in the format the unit wants now: an update changes it. */
+    private suspend fun ensureRegistered(airconId: String, format: AccountFormat) {
+        if (registered[airconId] != format) register(airconId)
     }
 
     /**
@@ -250,10 +258,12 @@ class Repository(
         onWait: (seconds: Int) -> Unit = {},
         change: (AirconState) -> AirconState,
     ): AirconState {
-        if (airconId !in registered) register(airconId)
+        if (!registered.containsKey(airconId)) register(airconId)
         val attempt: suspend () -> AirconState = {
             withUnit(airconId) { client ->
-                val next = change(client.getStat(airconId))
+                val status = client.getStatus(airconId)
+                ensureRegistered(airconId, status.format)
+                val next = change(status.state)
                 val echoed = client.setStat(airconId, next, require(airconId).writer)
                 next.copy(indoorTemp = echoed.indoorTemp ?: next.indoorTemp, outdoorTemp = echoed.outdoorTemp ?: next.outdoorTemp)
             }
@@ -268,7 +278,7 @@ class Repository(
                 onWait(locked)
                 sleep((locked + 1) * 1000L)
             } else {
-                registered -= airconId
+                registered.remove(airconId)
                 register(airconId)
             }
             try {
@@ -302,8 +312,9 @@ class Repository(
         waitUpToS: Int = WRITE_WAIT_S,
         onWait: (seconds: Int) -> Unit = {},
     ): Boolean {
-        if (airconId !in registered) register(airconId)
+        if (!registered.containsKey(airconId)) register(airconId)
         val status = withUnit(airconId) { it.getStatus(airconId) }
+        ensureRegistered(airconId, status.format)
         if (status.lockedForS > 0) {
             if (status.lockedForS > waitUpToS) throw busy(airconId, status.lockedForS, null)
             onWait(status.lockedForS)
@@ -335,7 +346,7 @@ class Repository(
             if (e.code != WfRacException.UNIT_REFUSED) throw e
             val locked = runCatching { withUnit(airconId) { it.getStatus(airconId) }.lockedForS }.getOrDefault(0)
             if (locked > 0) throw busy(airconId, locked, e.result)
-            registered -= airconId
+            registered.remove(airconId)
             register(airconId)
             try {
                 read()

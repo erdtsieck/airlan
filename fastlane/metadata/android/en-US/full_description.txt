@@ -20,7 +20,8 @@ No air conditioner at hand? Tap "Try a demo unit" to try AirLAN with a simulated
 Good to know:
 • AirLAN works on your home network only. Away from home it cannot reach your air conditioners.
 • Your air conditioners must already be connected to Wi-Fi, for example with the Smart M-Air app.
-• Tested with the WF-RAC firmware that uses plain HTTP. Newer HTTPS firmware is supported but has not been tested on real units yet; reports are welcome on GitHub.
+• Tested on real units with WF-RAC firmware 010/131 (plain HTTP); a tester reports that the HTTPS firmware 025/200 works too.
+• The module firmware Smart M-Air offers since November 2026 (010/142, 033/222, 054) is supported, but we have not tested it on real units yet; reports are welcome on GitHub.
 
 Free and open source (MIT): https://github.com/erdtsieck/airlan
 
