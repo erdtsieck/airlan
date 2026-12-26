@@ -1,0 +1,4 @@
+Meldingen blijven in beeld: of een opdracht nog wacht of is mislukt, staat nu onderaan elk scherm, waar je ook bent gescrold.
+Kleine tekst en iconen zijn beter leesbaar, licht en donker.
+Twee kolommen op tablets, uitgeklapte telefoons en telefoons op hun kant.
+Duidelijkere namen voor schermlezers en nettere schermen bij grote letters.
