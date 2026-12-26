@@ -1,0 +1,4 @@
+Messages stay in view: whether a command is waiting or has failed is now shown at the bottom of every screen, wherever you have scrolled.
+Small text and icons are easier to read, in light and dark.
+Two columns on tablets, unfolded phones and phones on their side.
+Clearer names for screen readers, and tidier screens with a large font size.
